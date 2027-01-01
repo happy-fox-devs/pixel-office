@@ -7,8 +7,8 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 1. Instala [Claude Code](https://code.claude.com/docs/en/setup) e inicia sesión una vez con `claude`.
    Si no está, la extensión intenta usar la copia que trae la extensión oficial.
 2. En Antigravity o VS Code: paleta de comandos → **Extensions: Install from VSIX…** → `pixel-office.vsix`.
-3. Abre una carpeta de proyecto y pulsa el icono de la computadora en la barra lateral.
-   Puedes arrastrar la vista a otro lado o ensancharla.
+3. Abre una carpeta de proyecto y pulsa la cara del personaje en la barra de pestañas del editor, o el icono de la barra lateral.
+4. Para ponerla al otro lado, usa el botón de la cabecera del panel o «Pixel Office: Mover a la barra derecha / izquierda».
 
 ## Usar
 - **Chats en pestañas:** `+` abre otro y trabajan en paralelo. El cuadrito indica si trabaja (azul), si te necesita (naranja) o si hay respuesta sin leer (verde). `Alt+1`…`Alt+9` cambia de chat.
@@ -19,7 +19,7 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Permisos:** «Pregúntame antes», «Ediciones sin preguntar» o «Solo planear». Tus reglas de Claude Code también se aplican.
 - **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
-- **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`.
+- **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.
 
 ## Cuentas
 Cada cuenta adicional vive en su propia carpeta (`CLAUDE_CONFIG_DIR`). Comparte con la principal el historial, la memoria de los proyectos,

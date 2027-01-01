@@ -48,7 +48,7 @@ export type ToView =
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean }
   | { t: 'mode'; mode: Mode }
-  | { t: 'history'; mails: Mail[] };
+  | { t: 'history'; mails: Mail[]; log: ToView[]; draft: string };
 /** Mensajes de la oficina entera. */
 export type OfficeMsg =
   | { t: 'office'; workers: WorkerRow[]; chats: ChatRow[]; active: string }
@@ -61,5 +61,5 @@ export type ToHost =
   | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
-  | { t: 'send'; key: string; text: string } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
   | { t: 'answer'; key: string; id: string; answer: Answer };

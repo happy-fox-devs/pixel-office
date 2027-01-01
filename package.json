@@ -2,7 +2,7 @@
   "name": "pixel-office",
   "displayName": "Pixel Office (para Claude Code)",
   "description": "Trabaja con Claude Code a través de un personaje en una oficina isométrica de pixel art.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "local",
   "private": true,
   "license": "UNLICENSED",
@@ -14,7 +14,9 @@
     "Other"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
@@ -30,6 +32,13 @@
           "title": "Pixel Office",
           "icon": "media/icon.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "pixelOfficeRight",
+          "title": "Pixel Office",
+          "icon": "media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -37,7 +46,16 @@
         {
           "id": "pixelOffice.view",
           "name": "Oficina",
-          "type": "webview"
+          "type": "webview",
+          "when": "config.pixelOffice.side != 'right'"
+        }
+      ],
+      "pixelOfficeRight": [
+        {
+          "id": "pixelOffice.viewRight",
+          "name": "Oficina",
+          "type": "webview",
+          "when": "config.pixelOffice.side == 'right'"
         }
       ]
     },
@@ -45,7 +63,11 @@
       {
         "command": "pixelOffice.open",
         "title": "Abrir oficina",
-        "category": "Pixel Office"
+        "category": "Pixel Office",
+        "icon": {
+          "light": "media/face.svg",
+          "dark": "media/face.svg"
+        }
       },
       {
         "command": "pixelOffice.new",
@@ -61,6 +83,18 @@
         "command": "pixelOffice.demo",
         "title": "Ver todas las animaciones",
         "category": "Pixel Office"
+      },
+      {
+        "command": "pixelOffice.moveRight",
+        "title": "Mover a la barra derecha",
+        "category": "Pixel Office",
+        "icon": "$(layout-sidebar-right)"
+      },
+      {
+        "command": "pixelOffice.moveLeft",
+        "title": "Mover a la barra izquierda",
+        "category": "Pixel Office",
+        "icon": "$(layout-sidebar-left)"
       }
     ],
     "configuration": {
@@ -76,8 +110,58 @@
           "type": "boolean",
           "default": true,
           "description": "Sonido al llegar un correo o pedir permiso."
+        },
+        "pixelOffice.side": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "enumDescriptions": [
+            "Barra de los archivos",
+            "Barra de los asistentes, al otro lado"
+          ],
+          "default": "left",
+          "scope": "application",
+          "description": "Dónde se muestra la oficina."
+        },
+        "pixelOffice.editorButton": {
+          "type": "boolean",
+          "default": true,
+          "description": "Muestra el botón de la oficina en la barra de las pestañas del editor."
         }
       }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "pixelOffice.open",
+          "group": "navigation",
+          "when": "config.pixelOffice.editorButton"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pixelOffice.moveRight",
+          "group": "navigation",
+          "when": "view == pixelOffice.view"
+        },
+        {
+          "command": "pixelOffice.moveLeft",
+          "group": "navigation",
+          "when": "view == pixelOffice.viewRight"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "pixelOffice.moveRight",
+          "when": "config.pixelOffice.side != 'right'"
+        },
+        {
+          "command": "pixelOffice.moveLeft",
+          "when": "config.pixelOffice.side == 'right'"
+        }
+      ]
     }
   },
   "scripts": {

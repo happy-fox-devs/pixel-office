@@ -53,9 +53,9 @@ function frame(now: number) {
 const IDLE: Shot = { anim: 'idle' };
 
 // ───────── Sonido ─────────
-let sound = true, audio: AudioContext | undefined;
+let replaying = false, sound = true, audio: AudioContext | undefined;
 function chime(...notes: number[]) {
-  if (!sound) return;
+  if (!sound || replaying) return;
   try {
     audio ??= new AudioContext();
     notes.forEach((f, i) => { const o = audio!.createOscillator(), g = audio!.createGain(), t = audio!.currentTime + i * 0.09; o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13); o.connect(g).connect(audio!.destination); o.start(t); o.stop(t + 0.14); });
@@ -314,10 +314,17 @@ function on(c: Chat, m: ToView) {
       }
       break;
     }
-    case 'history':
-      c.busy = false; c.director.clear(); c.director.push({ anim: 'idle' }); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
-      c.mails = m.mails; c.renderMails(); c.tab = m.mails.length ? 'mail' : 'log'; if (c === here) paint();
+    case 'history': {
+      c.director.clear(); c.director.push({ anim: 'idle' }); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
+      // Reconstruye la bitácora sin repetir animaciones ni sonidos.
+      const stage = c.director; c.director = new Director(); replaying = true;
+      for (const e of m.log) on(c, e);
+      replaying = false; c.director = stage; c.busy = false; c.unread = false;
+      c.mails = m.mails; c.renderMails();
+      const last = m.log.at(-1); c.tab = (last && last.t !== 'done') || !m.mails.length ? 'log' : 'mail';
+      c.draft = m.draft; if (c === here) { text.value = c.draft; grow(); paint(); }
       break;
+    }
   }
   if (m.t === 'done' && !(c === here && c.tab === 'mail')) c.unread = m.status === 'ok';
   if (c === here) $('stop').hidden = !c.busy;
@@ -347,9 +354,9 @@ window.addEventListener('message', e => onOffice(e.data));
 // ───────── Controles ─────────
 const text = $<HTMLTextAreaElement>('text');
 const grow = () => { text.style.height = 'auto'; text.style.height = `${text.scrollHeight + 2}px`; };
-text.oninput = grow;
+text.oninput = () => { grow(); if (here) post({ t: 'draft', key: here.row.key, text: text.value }); };
 text.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>('composer').requestSubmit(); } };
-$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); post({ t: 'send', key: here.row.key, text: v }); };
+$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); post({ t: 'draft', key: here.row.key, text: '' }); post({ t: 'send', key: here.row.key, text: v }); };
 $('stop').onclick = () => here && post({ t: 'stop', key: here.row.key });
 $('new').onclick = () => post({ t: 'newchat' });
 $('duty').onclick = () => staff(!!$('staff').hidden);

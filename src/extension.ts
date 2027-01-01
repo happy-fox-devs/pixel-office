@@ -10,12 +10,12 @@ import { cleanWorker, DEFAULT_LOOK } from './look.ts';
 import type { OfficeMsg, ToHost, ToView, Worker } from './protocol.ts';
 import { Session, toMails } from './session.ts';
 
-const VIEW = 'pixelOffice.view', WORKERS = 'workers', CHATS = 'chats';
+const LEFT = 'pixelOffice.view', RIGHT = 'pixelOffice.viewRight', WORKERS = 'workers', CHATS = 'chats';
 const config = () => vscode.workspace.getConfiguration('pixelOffice');
 const findClaude = () => locateClaude(config().get('claudePath', ''), vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath);
 const mainDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
-interface Chat { key: string; worker: string; title: string; session: Session }
+interface Chat { key: string; worker: string; title: string; session: Session; /** Lo mostrado en la bitácora, por si el panel se vuelve a crear. */ log: ToView[]; draft: string }
 
 class Office implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
@@ -45,7 +45,7 @@ class Office implements vscode.WebviewViewProvider {
 
   // ── Chats ──
   private addChat(worker: string, session?: string, title = ''): Chat {
-    const chat = { key: randomUUID(), worker: this.worker(worker).id, title } as Chat;
+    const chat = { key: randomUUID(), worker: this.worker(worker).id, title, log: [], draft: '' } as unknown as Chat;
     const env = () => this.env(this.worker(chat.worker));
     chat.session = new Session({
       query, cwd: this.cwd, claudePath: findClaude, exists: fs.existsSync, env,
@@ -61,6 +61,7 @@ class Office implements vscode.WebviewViewProvider {
 
   private fromChat(chat: Chat, m: ToView) {
     if (m.t === 'user' && !chat.title) { chat.title = m.text.replace(/\s+/g, ' ').slice(0, 60); this.sync(); }
+    if (['user', 'wait', 'note', 'action', 'end', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 600) chat.log.splice(0, 100); }
     this.post({ t: 'chat', key: chat.key, m });
     if (m.t === 'done') { this.sync(); void this.sendSessions(); }
     if (m.t === 'ask' || m.t === 'unask' || m.t === 'done') {
@@ -100,7 +101,7 @@ class Office implements vscode.WebviewViewProvider {
       // Claude Code borra los chats antiguos: sin historial no se puede continuar.
       if (!mails.length && !c.session.busy) { c.session.reset(); c.title = ''; }
     }
-    this.post({ t: 'chat', key: c.key, m: { t: 'history', mails } });
+    this.post({ t: 'chat', key: c.key, m: { t: 'history', mails, log: c.log, draft: c.draft } });
     c.session.replay();
   }
 
@@ -116,6 +117,7 @@ class Office implements vscode.WebviewViewProvider {
         return this.sendSessions();
       case 'refresh': return this.sync();
       case 'sessions': return this.sendSessions();
+      case 'draft': { const c = this.chat(m.key); if (c) c.draft = m.text; return; }
       case 'send': return this.chat(m.key)?.session.send(m.text);
       case 'stop': return this.chat(m.key)?.session.stop();
       case 'mode': return this.chat(m.key)?.session.setMode(m.mode);
@@ -148,7 +150,7 @@ class Office implements vscode.WebviewViewProvider {
         if (there) { this.active = there.key; return this.sync(); }
         const now = this.chat(this.active)!;
         const c = now.session.id || now.session.busy || now.title ? this.addChat(now.worker) : now;
-        c.session.reset(m.id);
+        c.session.reset(m.id); c.log = [];
         c.title = (await this.sessionRows()).find(r => r.id === m.id)?.title.slice(0, 60) ?? 'Chat anterior';
         this.active = c.key; this.sync();
         await this.loadHistory(c);
@@ -221,10 +223,23 @@ export function activate(ctx: vscode.ExtensionContext) {
   const bar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
   bar.text = '$(mail) Oficina'; bar.tooltip = 'Abrir Pixel Office'; bar.command = 'pixelOffice.open'; bar.show();
   const office = new Office(ctx, bar);
-  const show = () => vscode.commands.executeCommand(`${VIEW}.focus`);
+  const right = () => config().get('side') === 'right';
+  const show = () => vscode.commands.executeCommand(`${right() ? RIGHT : LEFT}.focus`);
+  const move = async (side: 'left' | 'right') => {
+    // Las versiones antiguas del editor no dejan que una extensión se coloque en la barra derecha.
+    if (side === 'right' && !(await vscode.commands.getCommands(true)).includes(`${RIGHT}.focus`)) {
+      await show();
+      return void vscode.window.showInformationMessage('Esta versión del editor no permite moverla con un comando. Arrastra el icono de Pixel Office a la barra derecha: se quedará ahí.');
+    }
+    await config().update('side', side, vscode.ConfigurationTarget.Global);
+    await show();
+  };
   ctx.subscriptions.push(
     bar, office,
-    vscode.window.registerWebviewViewProvider(VIEW, office, { webviewOptions: { retainContextWhenHidden: true } }),
+    // Dos ubicaciones, pero la condición `when` de cada vista deja visible solo una.
+    ...[LEFT, RIGHT].map(v => vscode.window.registerWebviewViewProvider(v, office, { webviewOptions: { retainContextWhenHidden: true } })),
+    vscode.commands.registerCommand('pixelOffice.moveRight', () => move('right')),
+    vscode.commands.registerCommand('pixelOffice.moveLeft', () => move('left')),
     vscode.commands.registerCommand('pixelOffice.open', show),
     vscode.commands.registerCommand('pixelOffice.new', async () => { await show(); office.newChat(); }),
     vscode.commands.registerCommand('pixelOffice.stop', () => office.stop()),
