@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe as look } from '../src/actions.ts';
+import { describe as look, summarize } from '../src/actions.ts';
 import { hasMemory, memoryCommand, memoryNote, memoryState } from '../src/memory.ts';
 import { Session } from '../src/session.ts';
 import type { ToView } from '../src/protocol.ts';
@@ -82,4 +82,13 @@ test('ayudante: en segundo plano sigue tras la respuesta, se puede detener y con
 test('memoria: pedir aprobación no es un fallo', async () => {
   const r = await run([say(null, { type: 'tool_use', id: 'w', name: 'Bash', input: { command: `${CLI} write --type decision --title "X"` } }), result(null, 'w', 'Exit code 3\nneeds approval: decision memories', true), end]);
   const e = r.out.find(m => m.t === 'end') as any; assert.equal(e.ok, true); assert.equal(e.summary, 'Falta tu aprobación');
+});
+
+test('segundo plano: avisa al terminar, sea comando o ayudante', async () => {
+  assert.equal(summarize('Bash', {}, 'Command running in background with ID: x. Output…', true), 'En segundo plano');
+  const sys = (subtype: string, x: any) => ({ type: 'system', subtype, ...x }), list = (...t: any[]) => sys('background_tasks_changed', { tasks: t }), a = { task_id: 'a', description: 'npm test' }, b = { task_id: 'b', description: 'Revisar' };
+  const { out: r } = await run([list(a), list(a, b, { task_id: 'z', description: 'vigía', ambient: true }), end,
+    sys('task_notification', { task_id: 'otra', status: 'completed' }), sys('task_notification', { task_id: 'b', status: 'failed' }), list(a), sys('task_notification', { task_id: 'a', status: 'completed' }), list()]);
+  assert.deepEqual(r.filter((m: any) => m.t === 'news'), [{ t: 'news', ok: false, text: 'Falló «Revisar»' }, { t: 'news', ok: true, text: 'Terminó «npm test»' }]);
+  assert.deepEqual(r.filter((m: any) => m.t === 'back').map((m: any) => m.names), [['npm test'], ['npm test', 'Revisar'], ['npm test'], []]);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cacheFrom, savedCache } from '../src/cache.ts';
 import { findFiles, ideNote, mention } from '../src/files.ts';
 import { userText } from '../src/transcript.ts';
-import { Breaks, BREAKS, Remote } from '../src/webview/breaks.ts';
+import { Breaks, BREAKS, ODDS, Remote } from '../src/webview/breaks.ts';
 
 test('archivos: primero los que empiezan así', () => {
   assert.deepEqual(findFiles(['src/login.ts', 'src/blog/login/index.ts', 'x/mylogin.ts', 'z.md'], 'LOGIN'), ['src/login.ts', 'x/mylogin.ts', 'src/blog/login/index.ts']);
@@ -12,13 +12,20 @@ test('archivos: primero los que empiezan así', () => {
 test('el contexto del editor no aparece luego como texto tuyo', () => {
   assert.equal(userText(`${ideNote({ file: 'a.ts', from: 1, to: 2, text: 'x\ny' })}\nhola`), 'hola'); assert.equal(userText(`${ideNote({ file: 'a.ts' })}\nhola`), 'hola');
 });
-test('descansos: los 12 sin repetir, alternando con ratos sentado', () => {
-  const b = new Breaks(), seen: string[] = []; let last: unknown;
-  for (let n = 1; seen.length < 12; n += 500) { const s = b.next(n); if (s && s !== last) seen.push(s.anim); last = s; }
-  assert.deepEqual([...seen].sort(), [...BREAKS].sort());
-  b.stop(); assert.equal(b.next(1e9), undefined);
+test('descansos: reparte el tiempo y respeta los porcentajes', () => {
+  assert.equal(Object.values(ODDS).reduce((a, b) => a + b), 100);
+  let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const run = (rest: number, skip: any[] = []) => {
+    const b = new Breaks(rnd, skip), seen: string[] = []; b.rest = rest; let last: unknown, off = 0, still = 0, worst = 0; const N = 400000;
+    for (let n = 1; n <= N; n++) { const s = b.next(n * 500); if (s) { off++; still = 0; } else worst = Math.max(worst, ++still); if (s && s !== last) seen.push(s.anim); last = s; }
+    return { seen, off: off / N, worst: worst / 2, share: (k: string) => (100 * seen.filter(x => x === k).length) / seen.length };
+  };
+  const r = run(50);
+  assert.ok(r.off > 0.42 && r.off < 0.58, `descansa ${r.off}`); assert.ok(r.worst < 20, `quieto ${r.worst} s`);
+  for (const k of BREAKS) assert.ok(Math.abs(r.share(k) - ODDS[k]) < 3, `${k}: ${r.share(k)}`);
+  assert.ok(r.seen.every((x, i) => x !== r.seen[i - 1] && x !== r.seen[i - 2]));
+  assert.ok(run(20).off < 0.28); assert.equal(run(0).off, 0); assert.ok(run(100).off > 0.99); assert.ok(!run(50, ['park']).seen.includes('park'));
 });
-
 test('caché: duración según la respuesta; la lectura la renueva', () => {
   const w = cacheFrom({ cache_creation_input_tokens: 10, cache_read_input_tokens: 5, cache_creation: { ephemeral_1h_input_tokens: 10 } }, 0)!;
   assert.deepEqual(w, { until: 3600e3, ttl: 3600e3, tokens: 15 });
@@ -37,4 +44,7 @@ test('acción larga: descansa con el móvil, le avisa y vuelve', () => {
   assert.equal(r.step(1500, run)!.phone, 'done'); assert.equal(r.step(2000, { running: false, stalled: false }), undefined);
   r.step(3000, run); assert.equal(r.step(3100, { running: true, stalled: false }), undefined, 'acción nueva: vuelve sin aviso');
   assert.equal(r.step(3200, { running: false, stalled: false }), undefined, 'ya estaba en su sitio');
+  const t = { running: false, stalled: true, thinking: true };
+  assert.equal(r.step(4000, { ...t, thinking: false }), undefined); assert.equal(r.step(4100, t)!.phone, 'run', 'lleva mucho pensando');
+  assert.equal(r.step(4200, { running: true, stalled: false }), undefined, 'hay algo nuevo: vuelve sin aviso');
 });

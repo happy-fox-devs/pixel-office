@@ -22,11 +22,13 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Archivo abierto:** Claude sabe qué archivo o selección tienes en el editor. Pulsa su etiqueta para no compartirlo.
 - **Modos:** Manual, Aceptar ediciones, Plan y Auto; `Mayús+Tab` los cambia. Tus reglas de Claude Code también se aplican.
 - **Skills, plugins, MCP, hooks y CLAUDE.md:** los de tu Claude Code, sin configurar nada. `/plugin`, `/permissions`, `/hooks` y `/agents` se abren en la terminal. Un personaje con otra cuenta comparte skills, agentes, comandos y CLAUDE.md, pero no plugins, MCP personales ni ajustes.
-- **Descansos:** sin trabajo, el personaje alterna 12 actividades. Si una acción pasa de 10 segundos también descansa, con el móvil a la vista, y vuelve cuando le avisa de que terminó. Con «reducir movimiento» activado se queda sentado.
+- **Descansos:** sin trabajo, el personaje alterna ratos en su puesto con 13 descansos al azar: café 14 %, móvil 12 %, videojuego 11 %, estirar y mirar por la ventana 10 %, pelota y regar 8 %, pizza 7 %, guitarra 6 %, bailar 5 %, siesta 4 %, fumar 3 % y **parque 2 %**. `pixelOffice.rest` fija qué parte del tiempo libre descansa (50 por defecto; 0 = nunca). Las probabilidades están en `src/webview/breaks.ts`.
+- **Acciones largas:** si una pasa de 10 segundos también descansa, con el móvil a la vista, y vuelve cuando le avisa. Con «reducir movimiento» en el sistema cambia de actividad igual, con dibujos quietos.
+- **Segundo plano:** si Claude deja un comando o un ayudante en marcha y termina su respuesta, el personaje descansa con normalidad. Al acabar le llega un mensaje al móvil y queda anotado en el chat.
 - **Ayudantes:** cada agente al que Claude encarga trabajo tiene su personaje y su oficina. «Ver su oficina», en la acción que lo llamó, abre su ventana con su conversación, tiempo, tokens y «Detener ayudante». «2 ayudantes», junto al modelo, abre el mapa con todos. También funciona en chats anteriores mientras Claude Code conserve su conversación.
 - **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
-- **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.
+- **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.rest`, `pixelOffice.side`, `pixelOffice.editorButton`.
 
 ## Aspecto
 El panel tiene su propia paleta (papel, madera y noche) y sigue el modo claro u oscuro del editor. En alto contraste usa los colores del editor. Los colores están al principio de `media/office.css`; el diseño original, en `docs/diseno-chat.html`.

@@ -58,6 +58,8 @@ export class Session {
   private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
   /** Ayudantes de este proceso, por su tarea y por la acción que los llamó. */
   private helpers = new Map<string, Helper>();
+  /** Tareas en segundo plano, por su id. */
+  private back = new Map<string, string>();
   private lastSent: Content = '';
   private allowSwitch = false;
   private approved?: string;
@@ -102,7 +104,9 @@ export class Session {
   private get memory() { return !!this.d.memory?.(); }
   private update(h: Helper, change: Partial<Helper> = {}) { Object.assign(h, change); this.d.emit({ t: 'helper', helper: { ...h } }); }
   /** Cierra los ayudantes que ya no pueden seguir. */
-  private dismiss(all: boolean) { for (const h of new Set(this.helpers.values())) if (h.status === 'work' && (all || !h.back)) this.update(h, { status: 'stopped', until: Date.now() }); }
+  private dismiss(all: boolean) {
+    if (all && this.back.size) { this.back.clear(); this.d.emit({ t: 'back', names: [] }); }
+    for (const h of new Set(this.helpers.values())) if (h.status === 'work' && (all || !h.back)) this.update(h, { status: 'stopped', until: Date.now() }); }
   /** A quién pertenece un mensaje; si no se anunció, se deduce de la acción que lo llamó. */
   private helperOf(m: { parent_tool_use_id: string | null; agent_id?: string }): Helper | undefined {
     const id = m.parent_tool_use_id;
@@ -197,6 +201,16 @@ export class Session {
             const h: Helper = { id, task: m.task_id, parent: this.helpers.get(m.parent_task_id ?? '')?.id, name: m.description, type: m.subagent_type ?? '', kind: this.memory ? guestOf(m.subagent_type) : undefined, prompt: m.prompt ?? '', back: !!m.is_backgrounded, status: 'work', since: Date.now() };
             this.helpers.set(m.task_id, h); this.helpers.set(id, h); this.update(h);
           }
+        }
+        // Llega antes que la lista nueva: aún se sabe si estaba en segundo plano.
+        if (m.subtype === 'task_notification' && this.back.has(m.task_id)) {
+          const name = this.back.get(m.task_id)!; this.back.delete(m.task_id); emit({ t: 'back', names: [...this.back.values()] });
+          if (!m.reason) emit({ t: 'news', ok: m.status === 'completed', text: `${{ completed: 'Terminó', failed: 'Falló', stopped: 'Se detuvo' }[m.status]} «${name}»` });
+        }
+        if (m.subtype === 'background_tasks_changed') {
+          // Lo que desaparece sin aviso lo recoge su propia notificación, si llega.
+          const now = new Map(m.tasks.filter(t => !t.ambient).map(t => [t.task_id, t.description] as const));
+          if ([...now.keys()].join() !== [...this.back.keys()].join()) { this.back = now; emit({ t: 'back', names: [...now.values()] }); }
         }
         if (m.subtype === 'task_progress' || m.subtype === 'task_updated' || m.subtype === 'task_notification') {
           const h = this.helpers.get(m.task_id);
@@ -311,6 +325,7 @@ export class Session {
     this.d.emit({ t: 'mode', mode: this.mode });
     this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
     this.d.emit({ t: 'cache', cache: this.cache });
+    if (this.back.size) this.d.emit({ t: 'back', names: [...this.back.values()] });
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
   }

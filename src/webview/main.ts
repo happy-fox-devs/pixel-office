@@ -4,7 +4,7 @@ import { helperCast, EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } fro
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import type { Cache } from '../cache.ts';
 import { plural } from '../words.ts';
-import { Breaks, PATIENCE, Remote } from './breaks.ts';
+import { Breaks, NOTICE, PATIENCE, Remote, THINKING } from './breaks.ts';
 import { Director, type Shot } from './director.ts';
 import { type Visitor, ACTS, Office, portrait } from './office.ts';
 
@@ -23,7 +23,7 @@ const CAPTION: Record<Anim, string> = {
   idle: '', mail: '¡Correo nuevo!', readmail: 'Leyendo tu correo', think: 'Pensando', search: 'Revisando el archivo', edit: 'Editando', create: 'Creando un archivo', terminal: 'En la terminal',
   web: 'Navegando', plan: 'Organizando tareas', phone: 'Hablando con un ayudante', book: 'Consultando el manual', coffee: 'Pausa para café', ask: 'Necesito tu respuesta', success: '¡Listo!', fail: 'Algo falló', send: 'Enviándote la respuesta', generic: 'Trabajando',
   recall: 'Consultando la memoria', remember: 'Guardando un recuerdo', tidy: 'Ordenando la memoria', pile: 'Hay cambios sin auditar', audit: 'Enviando a auditar',
-  smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana',
+  smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana', park: 'De paseo por el parque',
 };
 const breaks = new Breaks(), remote = new Remote(), remoteIn = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let demo: { list: Anim[]; since: number } | undefined;
@@ -40,26 +40,32 @@ function frame(now: number) {
   for (const c of chats.values()) { if (c !== here) c.director.tick(now); for (const h of c.helpers.values()) if (h !== inside) h.chat.director.tick(now); }
   peek(now);
   // Una acción larga: descansa con el móvil a la vista hasta que le avisa.
-  const c0 = here, working = c0?.busy && !c0.asks.size && !editing && !demo && !office.changing && !calm;
-  const call = working ? remote.step(now, { running: c0.rows.size > 0, stalled: !c0.director.pending && c0.director.age(now) > PATIENCE }) : void remote.stop();
+  const c0 = here, working = c0?.busy && !c0.asks.size && !editing && !demo && !office.changing;
+  // Ocupado pero sin nada que mostrar: está pensando.
+  if (working && !c0.director.pending && c0.director.current.anim === 'idle') c0.director.push({ anim: 'think' });
+  const quiet = c0 && !c0.director.pending ? c0.director.age(now) : 0;
+  // Algo en segundo plano terminó: le llega un mensaje esté donde esté, lo lee y luego sigue.
+  const news = c0?.news && now < c0.news.until && !c0.asks.size && !editing && !demo && !office.changing ? c0.news : undefined;
+  const call = news ? undefined : working ? remote.step(now, { running: c0.rows.size > 0, stalled: quiet > PATIENCE, thinking: !c0.writing && quiet > THINKING }) : void remote.stop();
   // Mientras mira el aviso, lo siguiente espera.
-  let shot: Shot = (call?.phone === 'done' ? undefined : here?.director.tick(now)) ?? IDLE;
+  let shot: Shot = (call?.phone === 'done' || news ? undefined : here?.director.tick(now)) ?? IDLE;
   if (call) shot = call.shot;
-  office.phone = !call ? undefined : call.phone === 'run' ? 'run' : c0!.failed ? 'bad' : 'ok';
+  if (news) shot = shown ?? IDLE;
+  office.phone = news ? (news.ok ? 'ok' : 'bad') : !call ? undefined : call.phone === 'run' ? 'run' : c0!.failed ? 'bad' : 'ok';
   if (editing) shot = IDLE;
   else if (demo) {
-    const i = Math.floor((now - demo.since) / 2600);
+    const n = (now - demo.since) / 2600, last = demo.list.length - 1, i = n < last + 5 ? Math.min(last, Math.floor(n)) : last + 1; // El parque va al final y dura más
     if (i >= demo.list.length) demo = undefined;
     else shot = shown?.anim === demo.list[i] && shown.label?.startsWith(`${i + 1}/`) ? shown : { anim: demo.list[i], label: `${i + 1}/${demo.list.length} · ${CAPTION[demo.list[i]] || 'Esperando'}` };
   }
   const rest = resting(here);
   // Sin trabajo, sin preguntas y sin nadie cambiando de turno: toca descanso.
-  const free = shot.anim === 'idle' && here && !here.busy && !here.asks.size && !here.director.pending && !editing && !demo && !rest && !office.changing && !calm;
-  if (free) shot = breaks.next(now) ?? shot; else breaks.stop();
+  const free = !news && shot.anim === 'idle' && here && !here.busy && !here.asks.size && !here.director.pending && !editing && !demo && !rest && !office.changing;
+  if (free) shot = breaks.next(now) ?? (here!.back.length ? waitingFor(here!) : shot); else if (!news) breaks.stop();
   shown = shot;
   office.visitors = !editing && !demo && !rest && here ? callers(here, now) : NOBODY;
   office.away = !!rest && !editing && !demo;
-  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim];
+  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : news ? `Mensaje: ${news.text}` : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
 }
@@ -72,6 +78,8 @@ function callers(c: Chat, now: number) {
   return out ?? NOBODY;
 }
 const IDLE: Shot = { anim: 'idle' };
+/** En su puesto, con algo aún en marcha en segundo plano. */
+const waitingFor = (c: Chat): Shot => (c.pause ??= { anim: 'idle', label: `En segundo plano: ${c.back.length > 1 ? `${c.back.length} tareas` : c.back[0]}` });
 /** Está en casa si se agotó el plan, no hay uso extra y no queda nada en marcha. */
 function resting(c?: Chat) {
   const u = workerOf(c)?.usage;
@@ -116,6 +124,9 @@ class Chat {
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
   busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
   helpers = new Map<string, Room>(); private helper?: { look: Look; role: string };
+  /** Tareas en segundo plano y el aviso de la última que terminó. */
+  back: string[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number };
+  get writing() { return !!this.live; }
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
   private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
@@ -464,7 +475,7 @@ function chart() {
 /** Dibuja la oficina abierta; también aquí una acción larga acaba en descanso con el móvil. */
 function peek(t: number) {
   const h = inside; if (!h) return;
-  const d = h.chat.director, call = h.row.status === 'work' && !calm ? remoteIn.step(t, { running: h.chat.rows.size > 0, stalled: !d.pending && d.age(t) > PATIENCE }) : void remoteIn.stop();
+  const d = h.chat.director, call = h.row.status === 'work' ? remoteIn.step(t, { running: h.chat.rows.size > 0, stalled: !d.pending && d.age(t) > PATIENCE }) : void remoteIn.stop();
   const shot = call?.shot ?? d.tick(t);
   room.phone = !call ? undefined : call.phone === 'run' ? 'run' : h.chat.failed ? 'bad' : 'ok';
   room.sky = { ...office.sky, night: false }; room.memory = office.memory; room.draw(shot, t);
@@ -488,7 +499,7 @@ function unfold(li: HTMLElement, node: HTMLElement, open = false) {
 const firstLine = (s: string) => s.split('\n').find(x => x.trim())?.replace(/[#*`]/g, '').trim().slice(0, 160) ?? '';
 
 function on(c: Chat, m: ToView) {
-  if (c === here && !['mode', 'setup', 'history'].includes(m.t)) demo = undefined;
+  if (c === here && !['mode', 'setup', 'history', 'back'].includes(m.t)) demo = undefined;
   switch (m.t) {
     case 'mode': c.mode = m.mode; break;
     case 'cache': c.cache = m.cache; if (c === here) cacheClock(); return;
@@ -502,6 +513,12 @@ function on(c: Chat, m: ToView) {
     case 'mark': c.add(el('div', 'mark', m.text)); break;
     case 'delta': c.delta(m.text); return;
     case 'text': c.text(m.text, m.at); break;
+    case 'back': c.back = m.names; c.pause = undefined; return;
+    case 'news':
+      c.add(el('div', `news${m.ok ? '' : ' bad'}`, m.text));
+      // Si ya está con otra cosa, no lo interrumpe.
+      if (!c.busy && !replaying) { c.news = { ...m, until: performance.now() + NOTICE }; chime(988, 1319); }
+      break;
     case 'action': {
       const a = m.action, li = el('div', 'act run'), fold = el('details', 'bare'), d = el('summary', 'head'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');
       d.append(el('b', '', verb), ' ', a.path ? button(what, 'link what', () => post({ t: 'file', path: a.path! })) : el('span', 'what', what)); d.title = a.label;
@@ -606,7 +623,7 @@ function history(open: boolean) {
 function onOffice(m: OfficeMsg) {
   switch (m.t) {
     case 'chat': { const c = chats.get(m.key); if (c) on(c, m.m); break; }
-    case 'config': sound = m.sound; break;
+    case 'config': sound = m.sound; breaks.rest = m.rest; break;
     case 'memory': office.memory = m.state; remembered(m.state); break;
     case 'demo': staff(false); demo = { list: Object.keys(ACTS) as Anim[], since: performance.now() }; break;
     case 'office': {

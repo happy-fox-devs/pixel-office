@@ -408,6 +408,8 @@ export const ACTS: Record<Anim, Act> = {
     at: 'window', back: true, pose: t => ({ near: [7, -12], far: [-7, -12], bob: wave(t, 3000) > 0 ? 0 : 1 }),
     under: (g, t) => { const a = 15 + ((t / 90) % 40), flap = Math.floor(t / 170) % 2; if (a < 42) { face(g, 'R', 0, a, 50, 1, 1, C.ink); face(g, 'R', 0, a - 1, 50 + flap, 1, 1, C.ink); face(g, 'R', 0, a + 1, 50 + flap, 1, 1, C.ink); } },
   },
+  // Fuera de la oficina: se dibuja en `park`.
+  park: { at: 'rug', pose: () => ({ near: [9, -12], far: [-7, -12] }) },
   generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
 };
 
@@ -464,6 +466,60 @@ function alert(g: G, x: number, y: number, ok: boolean, t: number) {
 
 const SAMPLE: MemoryState = { count: 9, types: NODES.map(n => n[2]), pending: 0, hooks: true };
 
+// ───────── El parque ─────────
+const LEAF = ['#37784a', '#4f9d5d', '#6fbf78'];
+function tree(g: G, x: number, y: number, t: number, k = 1) {
+  const [px, py] = iso(x, y), s = Math.round(wave(t + x * 90, 4200, 1));
+  rect(g, px - 10, py - 3, 21, 6, 'rgba(20,50,25,.3)'); rect(g, px - 2, py - 20, 5, 20, C.woodD); rect(g, px - 2, py - 20, 2, 20, C.wood);
+  for (const [dx, dy, w, h, c] of [[-15, -36, 31, 15, 0], [-12, -46, 25, 16, 0], [-13, -38, 20, 12, 1], [-9, -47, 17, 14, 1], [-6, -52, 13, 8, 1], [-7, -48, 8, 6, 2], [-11, -37, 7, 4, 2], [4, -40, 6, 4, 1]] as const) rect(g, px + dx * k + (dy < -40 ? s : 0), py - 4 + (dy + 4) * k, w * k, h * k, LEAF[c]);
+}
+function pigeon(g: G, x: number, y: number, t: number, eats: boolean) {
+  const down = eats && t % 620 < 300; x = Math.round(x); y = Math.round(y);
+  rect(g, x - 3, y - 4, 7, 3, '#8b93ad'); rect(g, x - 5, y - 4, 3, 1, '#6a7290'); rect(g, x - 1, y - 3, 3, 1, '#6a7290'); rect(g, x, y - 1, 1, 1, C.hoodieL); rect(g, x + 2, y - 1, 1, 1, C.hoodieL);
+  const h = down ? 3 : 0; rect(g, x + 3, y - 7 + h, 3, 4, '#5f7f96'); rect(g, x + 6, y - 6 + h, 1, 1, C.yellow); rect(g, x + 4, y - 6 + h, 1, 1, C.ink);
+}
+function duck(g: G, x: number, y: number, right: boolean) {
+  x = Math.round(x); y = Math.round(y); const R = (a: number, b: number, w: number, h: number, c: string) => rect(g, right ? x + a : x - a - w + 1, y + b, w, h, c);
+  R(-6, 1, 13, 1, '#bfe9f5'); R(-4, -3, 9, 4, C.paper); R(-5, -4, 2, 2, C.paper); R(-2, -2, 5, 2, '#dcd3bd'); R(3, -7, 4, 5, C.paper); R(7, -5, 2, 1, '#f08a3c'); R(5, -6, 1, 1, C.ink);
+}
+/** El parque, como una maqueta del mismo tamaño que la oficina. `body` dibuja a quien pasea. */
+function park(g: G, sun: number, t: number, feeding: boolean, body: () => void) {
+  const night = sun >= 1, dusk = sun > 0.82 && !night, sky = night ? ['#1d2350', '#2c3468', '#38407c'] : dusk ? ['#8b6bb5', '#d98a8f', '#ff9f6b'] : ['#7fc6f5', '#a5dafa', '#cdeefb'];
+  rect(g, 0, 0, W, H, C.night);
+  poly(g, [iso(0, ROOM, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -7), iso(0, ROOM, -7)], '#7a5236'); poly(g, [iso(ROOM, 0, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -7), iso(ROOM, 0, -7)], '#5f3f29');
+  // Cielo, sol o luna, nubes y la ciudad a lo lejos
+  for (const side of ['L', 'R'] as const) { face(g, side, 0, 0, 0, ROOM, WALL, sky[0]); face(g, side, 0, 0, 0, ROOM, 46, sky[1]); face(g, side, 0, 0, 0, ROOM, 28, sky[2]); }
+  face(g, 'R', 0, 84, night ? 48 : 50 - sun * 18, 9, 9, night ? '#fff3c9' : dusk ? '#ff7a4d' : C.yellow); if (night) face(g, 'R', 0, 84, 52, 5, 5, sky[0]);
+  if (night) for (let i = 0; i < 18; i++) if ((Math.floor(t / 700) + i) % 7) face(g, i % 2 ? 'L' : 'R', 0, (i * 37) % 118, 34 + ((i * 17) % 29), 1, 1, '#dfe6ff');
+  const cloud = (side: 'L' | 'R', a: number, z: number) => { const c = night ? '#4a5390' : dusk ? '#ffd0b8' : '#fff', cut = (b: number, zz: number, w: number, h: number) => { const l = Math.max(0, b), r = Math.min(ROOM, b + w); if (r > l) face(g, side, 0, l, zz, r - l, h, c); }; cut(a, z, 22, 4); cut(a + 4, z + 4, 12, 3); cut(a + 8, z + 7, 5, 2); };
+  cloud('R', ((t / 260) % 150) - 24, 52); cloud('R', ((t / 340 + 90) % 150) - 24, 41); cloud('L', 122 - ((t / 300 + 40) % 150), 49);
+  for (const side of ['L', 'R'] as const) {
+    for (const [a, w, h] of [[4, 11, 21], [17, 8, 30], [27, 13, 17], [43, 9, 26], [55, 12, 20], [70, 8, 33], [80, 14, 18], [97, 9, 27], [108, 12, 19]]) { face(g, side, 0, a, 0, w, h, night ? '#262b55' : dusk ? '#8d6790' : '#9dbfd6'); if (sun > 0.82) for (let i = 0; i < 5; i++) if ((a + i) % 3) face(g, side, 0, a + 2 + (i % 2) * 4, 9 + i * 3, 1, 2, h > 12 + i * 3 ? C.yellow : 'transparent'); }
+    for (let a = 0; a < ROOM; a += 6) face(g, side, 0, a, 0, Math.min(6, ROOM - a), 9 + ((a * 7) % 5), LEAF[a % 12 ? 0 : 1]);
+  }
+  // Césped a franjas, camino y estanque
+  for (let x = 0; x < ROOM; x += 12) poly(g, [iso(x, 0), iso(Math.min(ROOM, x + 12), 0), iso(Math.min(ROOM, x + 12), ROOM), iso(x, ROOM)], (x / 12) % 2 ? '#7cc274' : '#73b96c');
+  poly(g, [iso(0, 64), iso(ROOM, 64), iso(ROOM, 86), iso(0, 86)], '#c9a56b'); poly(g, [iso(0, 66), iso(ROOM, 66), iso(ROOM, 84), iso(0, 84)], '#ecd3a0');
+  for (let i = 0; i < 16; i++) { const [px, py] = iso((i * 29 + 5) % 120, 68 + ((i * 7) % 14)); rect(g, px, py, 2, 1, '#d2b27c'); }
+  const ring = (r: number, c: string) => poly(g, Array.from({ length: 20 }, (_, i): Pt => iso(64 + Math.cos(i * 0.314) * r * 1.9, 104 + Math.sin(i * 0.314) * r * 0.92)), c);
+  ring(17, '#b9a27a'); ring(15.5, '#4a97c4'); ring(14, '#63b4dc');
+  for (let i = 0; i < 4; i++) { const [px, py] = iso(46 + i * 12, 99 + ((i * 5) % 9)); rect(g, px + wave(t + i * 700, 2600, 2), py, 5, 1, '#9fd8ef'); }
+  for (let i = 0; i < 20; i++) { const x = (i * 43 + 8) % 118, y = (i * 31 + 6) % 58, [px, py] = iso(x + 2, y + 2); rect(g, px, py - 1, 1, 2, LEAF[0]); if (i % 2) rect(g, px - 1, py - 3, 3, 2, [C.hoodieL, C.yellow, C.paper, '#c9a2f0'][i % 4]); }
+  tree(g, 22, 22, t, 1); tree(g, 104, 28, t, 0.9);
+  // Farola y banco
+  const [lx, ly] = iso(36, 54); rect(g, lx - 2, ly - 2, 5, 2, C.dark); rect(g, lx, ly - 40, 1, 40, C.dark); rect(g, lx - 3, ly - 47, 7, 7, C.dark); rect(g, lx - 2, ly - 46, 5, 5, sun > 0.82 ? '#ffe9a0' : '#dfe9f5');
+  box(g, 48, 50, 0, 3, 9, 8, C.dark, C.dark, C.dark); box(g, 76, 50, 0, 3, 9, 8, C.dark, C.dark, C.dark);
+  box(g, 46, 46, 10, 35, 2, 12, C.woodL, C.wood, C.woodD); face(g, 'R', 48, 46, 15, 35, 1, C.woodD); box(g, 46, 50, 8, 35, 10, 2, C.woodL, C.wood, C.woodD);
+  body();
+  for (const [i, a, b] of [[0, 84, 76], [1, 93, 70], [2, 76, 82]]) { const hop = feeding ? 0 : wave(t + i * 900, 5200, 5), [px, py] = iso(a + hop, b); pigeon(g, px, py, t + i * 210, feeding || i === 1); }
+  const swim = (p: number, y: number) => { const q = (t / 9000 + p) % 1, right = q < 0.5, d = right ? q * 2 : 2 - q * 2, [px, py] = iso(48 + d * 32, y); duck(g, px, py, right); };
+  swim(0.1, 102); swim(0.55, 109);
+  tree(g, 12, 106, t, 0.85);
+  // Luz
+  if (night) { g.fillStyle = 'rgba(18,16,58,.34)'; g.fillRect(0, 0, W, H); poly(g, [[lx - 3, ly - 42], [lx + 4, ly - 42], [lx + 20, ly + 2], [lx - 19, ly + 2]], 'rgba(255,233,160,.2)'); rect(g, lx - 2, ly - 46, 5, 5, '#fff0b8'); }
+  else if (dusk) { g.fillStyle = 'rgba(255,120,40,.1)'; g.fillRect(0, 0, W, H); }
+}
+
 // ───────── Motor ─────────
 export class Office {
   private canvas: HTMLCanvasElement;
@@ -478,6 +534,8 @@ export class Office {
   private entered = -1e9;
   private sunKey = -1;
   private absent = false;
+  /** Desde cuándo está en el parque. */
+  private outside = 0;
   /** Uso del plan, que marca la hora del día. */
   sky: { five?: number; week?: number; night: boolean } = { night: false };
   /** Se fue a casa: no queda uso. */
@@ -506,7 +564,7 @@ export class Office {
 
   /** Pone a alguien en turno. Si ya había otra persona, sale ella y entra la nueva. */
   onDuty(who: string, look: Look) {
-    if (who === this.who) { this.look = look; this.shift = undefined; }
+    if (who === this.who) { this.look = look; if (this.shift && this.shift.who !== who) this.shift = undefined; else if (this.shift) this.shift.look = look; }
     else if (!this.who || this.still) { this.who = who; this.look = look; }
     else if (this.shift?.gone) { this.shift.who = who; this.shift.look = look; }
     else this.shift = { who, look };
@@ -532,7 +590,8 @@ export class Office {
     if (who === this.who) return;
     this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.entered = -1e9;
   }
-  get changing() { return !!this.shift; }
+  /** Hay relevo de turno; salir y volver la misma persona no cuenta. */
+  get changing() { return !!this.shift && this.shift.who !== this.who; }
 
   draw(shot: Shot, now: number) {
     const dt = Math.min(100, now - this.last); this.last = now;
@@ -546,8 +605,9 @@ export class Office {
     const sunKey = Math.floor(sun * 40);
     if (sunKey !== this.sunKey) { room(this.back.getContext('2d')!, sun, this.tint); this.sunKey = sunKey; }
     if (this.absent && this.shift) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; }
-    if (this.absent && !this.away) { this.absent = false; this.pos = { ...DOOR }; this.entered = now; this.arrived = now; }
-    if (this.away && !this.absent && !this.shift) { if (this.still) this.absent = true; else this.shift = { who: this.who, look: this.look }; }
+    const park = this.act === ACTS.park, out = this.away || park;
+    if (this.absent && !out) { this.absent = false; this.pos = { ...DOOR }; this.entered = now; this.arrived = now; }
+    if (out && !this.absent && !this.shift) { if (this.still) this.absent = true; else this.shift = { who: this.who, look: this.look }; }
     // Caminar hasta el sitio de la animación
     const rung = (this.phone === 'ok' || this.phone === 'bad') && !this.shift;
     if (!rung) this.rang = 0; else this.rang ||= now;
@@ -557,8 +617,13 @@ export class Office {
     if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
     if (this.shift && !this.walking) {
       this.shift.gone ??= now;
-      if (now - this.shift.gone > 420) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; this.entered = now; this.arrived = now; this.absent = this.away; }
+      if (now - this.shift.gone > 420) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; this.entered = now; this.arrived = now; this.absent = out; }
     }
+    if (this.absent && park && !this.away) {
+      this.outside ||= now;
+      this.stroll(sun, this.still ? 16000 : now - this.outside, now, rung ? now - this.rang : undefined); this.present(); return;
+    }
+    this.outside = 0;
     const empty = !!this.shift?.gone || this.absent, leaving = !!this.shift || this.absent;
 
     const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
@@ -603,6 +668,22 @@ export class Office {
     if (this.phone === 'run' && !this.walking && !leaving) { const right = a.at === 'plant'; stand(g, fx + (right ? 22 : -23), fy + (sit ? 5 : 3), now); }
     tv(g, this.sky.five, this.sky.week, now);
     this.present();
+  }
+
+  /** En el parque: llega andando, se sienta y echa migas a las palomas. */
+  private stroll(sun: number, t: number, now: number, ring?: number) {
+    const g = this.buf.getContext('2d')!, still = this.still, clock = still ? 1000 : now;
+    const k = Math.min(1, t / 5200), walking = k < 1 && ring === undefined, x = 118 - k * 54, y = k < 0.85 ? 74 : 74 - ((k - 0.85) / 0.15) * 14, s = (t - 5200) % 9000;
+    const [fx, fy] = iso(x, y);
+    const pose: Pose = ring !== undefined ? { near: [7, -19], far: [-7, -12], hold: 'mobile', eyes: ring < 600 ? 'open' : this.phone === 'ok' ? 'happy' : 'sad', mouth: ring < 600 ? 'open' : this.phone === 'ok' ? 'smile' : 'sad' }
+      : walking ? { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] }
+      : s < 4500 ? { near: s % 1500 < 350 ? [13, -24] : [8, -15], far: [-5, -14], eyes: blink(s), mouth: 'smile' } : { near: [6, -13], far: [-7, -13], eyes: s < 7000 ? 'up' : 'closed', mouth: 'smile' };
+    park(g, sun, clock, !walking && s < 4500, () => {
+      if (walking) { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(20,40,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(20,40,20,.28)'); }
+      person(g, fx, fy, { back: false, flip: walking, sit: k === 1, walk: walking ? now : undefined }, pose, this.look);
+      if (ring !== undefined) alert(g, fx, fy - 42, this.phone === 'ok', ring);
+      else if (k === 1 && s < 4500) { const c = (s % 1500) / 700; if (c < 1) for (let i = 0; i < 3; i++) rect(g, fx + 12 + c * (6 + i * 4), fy - 23 + c * c * 30 - Math.sin(c * 3) * 5 + i, 1, 1, C.paper); }
+    });
   }
 
   private guest(g: G, v: Guest, now: number) {

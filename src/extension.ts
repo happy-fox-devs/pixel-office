@@ -22,6 +22,7 @@ const LEFT = 'pixelOffice.view', RIGHT = 'pixelOffice.viewRight', WORKERS = 'wor
 const IMAGES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const MINUTE = 60_000, PAGE = 300;
 const config = () => vscode.workspace.getConfiguration('pixelOffice');
+const settings = () => ({ t: 'config' as const, sound: config().get('sound', true), rest: Math.max(0, Math.min(100, config().get('rest', 50))) });
 const findClaude = () => locateClaude(config().get('claudePath', ''), vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath);
 const mainDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
@@ -179,7 +180,7 @@ class Office implements vscode.WebviewViewProvider {
 
   private fromChat(chat: Chat, m: ToView) {
     if (m.t === 'user' && !chat.title) { chat.title = m.text.replace(/\s+/g, ' ').slice(0, 60); this.sync(); }
-    if (['user', 'wait', 'text', 'mark', 'action', 'end', 'memory', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 6000) chat.log.splice(0, 1000); }
+    if (['user', 'wait', 'text', 'mark', 'action', 'end', 'memory', 'news', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 6000) chat.log.splice(0, 1000); }
     if (m.t === 'helper') { const h = chat.helpers.get(m.helper.id); if (h) h.helper = m.helper; else chat.helpers.set(m.helper.id, { helper: m.helper, log: [] }); }
     if (m.t === 'in') { const l = chat.helpers.get(m.id)?.log; l?.push(m.m); if (l && l.length > 3000) l.splice(0, 500); }
     this.post({ t: 'chat', key: chat.key, m });
@@ -255,7 +256,7 @@ class Office implements vscode.WebviewViewProvider {
     switch (m.t) {
       case 'ready':
         this.ready = true;
-        this.post({ t: 'config', sound: config().get('sound', true) });
+        this.post(settings());
         this.sync(); this.editorChanged(); this.memoryChanged(true);
         for (const k of Object.keys(this.catalogs)) this.saveCatalog(k);
         await Promise.all(this.chats.map(c => this.loadHistory(c)));
@@ -433,7 +434,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.window.onDidChangeTextEditorSelection(() => office.editorChanged()),
     vscode.window.onDidCloseTerminal(() => office.refresh()),
     ...office.watchMemory(),
-    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('pixelOffice.sound')) office.post({ t: 'config', sound: config().get('sound', true) }); }),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('pixelOffice.sound') || e.affectsConfiguration('pixelOffice.rest')) office.post(settings()); }),
   );
 }
 export function deactivate() {}

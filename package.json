@@ -2,7 +2,7 @@
   "name": "pixel-office",
   "displayName": "Pixel Office (para Claude Code)",
   "description": "Trabaja con Claude Code a través de un personaje en una oficina isométrica de pixel art.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "local",
   "private": true,
   "license": "UNLICENSED",
@@ -110,6 +110,13 @@
           "type": "boolean",
           "default": true,
           "description": "Sonido al llegar un correo o pedir permiso."
+        },
+        "pixelOffice.rest": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Porcentaje del tiempo sin trabajo que el personaje pasa descansando. 0 = siempre en su puesto."
         },
         "pixelOffice.side": {
           "type": "string",

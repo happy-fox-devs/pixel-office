@@ -8,7 +8,7 @@ export type Anim =
   // Memoria del proyecto
   | 'recall' | 'remember' | 'tidy' | 'pile' | 'audit'
   // Descansos, cuando no hay trabajo
-  | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze';
+  | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze' | 'park';
 
 export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear' | 'game' | 'memory';
 export interface ScreenLine { k: '+' | '-' | ' ' | '$' | '*'; t: string }
@@ -70,6 +70,10 @@ export type ToView =
   | { t: 'delta'; text: string }
   /** Texto completo de Claude; sustituye a los trozos. */
   | { t: 'text'; text: string; at?: number }
+  /** Lo que sigue en marcha en segundo plano (comandos y ayudantes). */
+  | { t: 'back'; names: string[] }
+  /** Algo que estaba en segundo plano terminó. */
+  | { t: 'news'; ok: boolean; text: string }
   /** Separador: cambio de turno, resumen, detenido. */
   | { t: 'mark'; text: string }
   | { t: 'think' }
@@ -92,7 +96,7 @@ export type ToView =
 export type OfficeMsg =
   | { t: 'office'; workers: WorkerRow[]; chats: ChatRow[]; active: string }
   | { t: 'sessions'; rows: SessionRow[] }
-  | { t: 'config'; sound: boolean }
+  | { t: 'config'; sound: boolean; rest: number }
   | { t: 'demo' }
   | { t: 'memory'; state?: MemoryState }
   | { t: 'catalog'; worker: string; catalog?: Catalog }

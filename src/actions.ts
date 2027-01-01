@@ -129,7 +129,7 @@ export function summarize(tool: string, input: Input, content: unknown, ok: bool
     case 'Read': return rows.length ? `${rows.length} líneas` : '';
     case 'Edit': return `+${count(input.new_string)} −${count(input.old_string)}`;
     case 'Write': return `${count(input.content)} líneas`;
-    case 'Bash': case 'PowerShell': return cut(rows.at(-1) ?? 'Sin salida', 140);
+    case 'Bash': case 'PowerShell': if (/^Command (running in|was moved to the) background/.test(text)) return 'En segundo plano'; return cut(rows.at(-1) ?? 'Sin salida', 140);
     case 'Agent': case 'Task': return /^Async agent launched/.test(text) ? 'Trabaja en segundo plano' : 'Terminó el encargo';
     case 'Glob': case 'Grep': return cut(rows[0] ?? 'Sin resultados', 100);
     default: return '';
