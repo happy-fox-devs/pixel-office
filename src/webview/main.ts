@@ -107,18 +107,21 @@ const post = (m: ToHost) => api.postMessage(m);
 const pane = (c: Chat) => (c === here ? main : inside?.chat === c ? log : undefined);
 /** Mantiene una conversación en lo último. Solo se suelta si la persona sube, y vuelve a seguir cuando baja del todo. */
 class Follow {
-  on = true; private top = 0; private sizes = new ResizeObserver(() => this.keep());
+  on = true; private top = 0; private size = ''; /** Último gesto de la persona sobre la conversación. */ private hand = -1e9; private sizes = new ResizeObserver(() => this.keep());
   readonly box: HTMLElement; readonly changed: () => void;
   constructor(box: HTMLElement, changed = () => {}) {
     this.box = box; this.changed = changed;
+    for (const e of ['wheel', 'touchmove', 'pointerdown', 'keydown']) box.addEventListener(e, () => { this.hand = performance.now(); }, { passive: true });
     box.addEventListener('scroll', () => {
       if (!box.clientHeight) return; // Oculta: no lo movió nadie.
-      const up = box.scrollTop < this.top - 1; this.top = box.scrollTop;
+      // Si algo se encoge, el navegador también sube: eso no cuenta.
+      const size = this.measure(), up = box.scrollTop < this.top - 1 && (size === this.size || performance.now() - this.hand < 500); this.top = box.scrollTop; this.size = size;
       if (box.scrollHeight - box.scrollTop - box.clientHeight < 4) this.set(true); else if (up) this.set(false);
     });
   }
   private set(on: boolean) { this.on = on; this.box.classList.toggle('follow', on); this.changed(); }
-  private keep() { if (this.on) { this.box.scrollTop = this.box.scrollHeight; this.top = this.box.scrollTop; } }
+  private measure() { return `${this.box.scrollHeight} ${this.box.clientHeight}`; }
+  private keep() { if (this.on) { this.box.scrollTop = this.box.scrollHeight; this.top = this.box.scrollTop; } this.size = this.measure(); }
   /** Lo que se muestra dentro: crece al escribir, al abrir un bloque o al cargar una imagen. */
   watch(...content: HTMLElement[]) { this.sizes.disconnect(); for (const e of [this.box, ...content]) this.sizes.observe(e); }
   end() { this.set(true); this.keep(); }
