@@ -70,7 +70,7 @@ export class Session {
 
   /** `note` es contexto del editor: Claude lo recibe, pero no se muestra como parte del mensaje. */
   async send(text: string, images: Image[] = [], note = '') {
-    this.d.emit({ t: 'user', text, images: images.length || undefined });
+    this.d.emit({ t: 'user', text, images: images.length || undefined, at: Date.now() });
     // Un comando solo se reconoce si el mensaje empieza por «/».
     if (text.startsWith('/')) note = '';
     await this.deliver(images.length || note ? [
@@ -215,7 +215,7 @@ export class Session {
         if (m.error === 'rate_limit' && m.parent_tool_use_id === null) live.limited = true;
         if (!helper) this.setCache(cacheFrom(m.message.usage, Date.now(), this.cache));
         for (const b of m.message.content) {
-          if (b.type === 'text' && b.text.trim()) { if (!helper) live.lastText = b.text; to({ t: 'text', text: b.text }); }
+          if (b.type === 'text' && b.text.trim()) { if (!helper) live.lastText = b.text; to({ t: 'text', text: b.text, at: Date.now() }); }
           else if (b.type === 'tool_use') {
             const known = this.tools.get(b.id);
             this.tools.set(b.id, { tool: b.name, input: b.input, denied: known?.denied });

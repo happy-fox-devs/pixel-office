@@ -11,7 +11,7 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 4. Para ponerla al otro lado, usa el botón de la cabecera del panel o «Pixel Office: Mover a la barra derecha / izquierda».
 
 ## Usar
-- **Chats en pestañas:** `+` abre otro y trabajan en paralelo. El cuadrito indica si trabaja (azul), si te necesita (naranja) o si hay respuesta sin leer (verde). `Alt+1`…`Alt+9` cambia de chat.
+- **Chats en pestañas:** `+` abre otro y trabajan en paralelo. El cuadrito indica si trabaja (amarillo), si te necesita (coral) o si hay respuesta sin leer (azul). `Alt+1`…`Alt+9` cambia de chat.
 - **Turnos:** el letrero «En turno» abre la lista de personas. Cada una tiene nombre, aspecto y cuenta de Claude; elegir otra hace el cambio de turno. Si el chat está trabajando, la otra persona empieza uno nuevo.
 - **Contratar:** crea un personaje con otra cuenta (se abre una terminal para iniciar sesión) o con la misma.
 - **Conversación:** mensajes, acciones y respuestas en orden, lo nuevo abajo. Despliega una acción para ver su cambio o su salida. Los archivos se abren con un clic.
@@ -27,6 +27,9 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
 - **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.
+
+## Aspecto
+El panel tiene su propia paleta (papel, madera y noche) y sigue el modo claro u oscuro del editor. En alto contraste usa los colores del editor. Los colores están al principio de `media/office.css`; el diseño original, en `docs/diseno-chat.html`.
 
 ## Uso del plan
 - **El día es tu uso de 5 horas:** amanece en 0 %, atardece al acercarse al límite y es de noche al agotarlo. Entonces la persona se va a casa y vuelve cuando se renueva. Si se agota la semana, no vuelve hasta que se renueve la semana.

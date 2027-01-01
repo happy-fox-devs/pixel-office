@@ -103,8 +103,9 @@ main.addEventListener('scroll', () => { $('down').hidden = atEnd(); });
 function letter(box: HTMLElement, text: string) {
   box.innerHTML = md.render(text);
   for (const pre of box.querySelectorAll('pre')) {
-    const code = pre.textContent ?? '';
-    pre.append(button('Copiar', 'copy alt', () => { void navigator.clipboard.writeText(code).then(() => { const b = pre.querySelector('.copy')!; b.textContent = 'Copiado'; setTimeout(() => { b.textContent = 'Copiar'; }, 1200); }); }));
+    const text = pre.textContent ?? '', block = el('div', 'block'), bar = el('div'), lang = /language-(\S+)/.exec(pre.firstElementChild?.className ?? '')?.[1] ?? 'texto';
+    const copy = button('Copiar', 'alt', () => { void navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copiado'; setTimeout(() => { copy.textContent = 'Copiar'; }, 1200); }); });
+    bar.append(el('span', '', lang), copy); pre.replaceWith(block); block.append(bar, pre);
   }
 }
 
@@ -114,16 +115,18 @@ class Chat {
   talk = el('div', 'talk'); askBox = el('div');
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
   busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
-  helpers = new Map<string, Room>(); private helper: boolean;
+  helpers = new Map<string, Room>(); private helper?: { look: Look; role: string };
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
   private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
+  /** La respuesta a este correo ya lleva remitente. */
+  private signed = false;
   private live?: { box: HTMLElement; text: string; timer?: number };
   /** `helper`: es la conversación de un ayudante, no un chat. */
-  constructor(row: ChatRow, helper = false) { this.row = row; this.helper = helper; this.wait.append(el('i'), this.waitText); this.wait.setAttribute('role', 'status'); this.clear(); }
+  constructor(row: ChatRow, helper?: { look: Look; role: string }) { this.row = row; this.helper = helper; this.wait.append(el('i'), this.waitText); this.wait.setAttribute('role', 'status'); this.clear(); }
 
   clear() {
-    this.rows.clear(); this.live = undefined;
+    this.rows.clear(); this.live = undefined; this.signed = false;
     if (this.helper) { this.talk.replaceChildren(); return; }
     this.helpers.clear();
     const w = workerOf(this), hi = el('div', 'hello');
@@ -139,29 +142,41 @@ class Chat {
     if (stick) bottom(this);
     return node;
   }
-  step(cls: string, content: string | HTMLElement) { const d = el('div', `step ${cls}`), h = el('div', 'head'); h.append(content); d.append(h); return this.add(d); }
-  said(text: string, images = 0) {
-    const d = el('div', 'said', text);
-    if (images) d.append(el('small', '', images > 1 ? `${images} imágenes` : 'Imagen adjunta'));
-    if (text.length > 900 || text.split('\n').length > 12) { d.classList.add('long'); d.title = 'Mostrar completo'; d.onclick = () => { d.classList.remove('long'); d.title = ''; d.onclick = null; }; }
+  /** Correo nuevo. El remitente solo va en el primero de cada respuesta. */
+  private mail(cls: string, at?: number) {
+    const d = el('article', `mail ${cls}`), box = el('div', 'letter'), mine = cls === 'mine';
+    if (mine || !this.signed) {
+      const h = el('header'), w = workerOf(this), look = this.helper ? (mine ? w?.look : this.helper.look) : mine ? undefined : w?.look;
+      if (look) h.append(face(look)); else { const s = el('span', 'stamp'); s.append(svg('M2.5 4h11v8h-11zM2.5 4.5 8 9l5.5-4.5')); h.append(s); }
+      h.append(el('b', '', this.helper ? (mine ? `Encargo de ${w?.name ?? 'Claude'}` : this.helper.role) : mine ? 'Tú' : w?.name ?? 'Claude'));
+      if (at) { const t = new Date(at), e = el('time', '', t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); e.dateTime = t.toISOString(); e.title = t.toLocaleString(); h.append(e); }
+      d.append(h);
+    }
+    this.signed = !mine; d.append(box);
+    return { d, box };
+  }
+  said(text: string, images = 0, at?: number) {
+    const { d, box } = this.mail('mine', at); box.textContent = text;
+    if (images) { if (text) box.append(el('br')); box.append(el('span', 'pill', images > 1 ? `${images} imágenes` : 'Imagen adjunta')); }
+    if (text.length > 900 || text.split('\n').length > 12) { d.classList.add('long'); const all = button('Ver mensaje completo', 'link', () => { d.classList.remove('long'); all.remove(); }); d.append(all); }
     this.add(d, true);
   }
   /** La respuesta va apareciendo; se redibuja unas 12 veces por segundo como mucho. */
   delta(text: string) {
-    if (!this.live) { const d = el('div', 'step run'), box = el('div', 'letter'); d.append(box); this.live = { box, text: '' }; this.add(d); }
+    if (!this.live) { const { d, box } = this.mail('', Date.now()); this.live = { box, text: '' }; this.add(d); }
     const l = this.live; l.text += text;
     l.timer ??= window.setTimeout(() => { l.timer = undefined; const stick = stuck(this); letter(l.box, l.text); if (stick) bottom(this); }, 80);
   }
-  text(text: string) {
+  text(text: string, at?: number) {
     const l = this.live; this.live = undefined;
-    if (l) { clearTimeout(l.timer); const stick = stuck(this); letter(l.box, text); l.box.parentElement!.className = 'step'; if (stick) bottom(this); return; }
-    const d = el('div', 'step'), box = el('div', 'letter'); letter(box, text); d.append(box); this.add(d);
+    if (l) { clearTimeout(l.timer); const stick = stuck(this); letter(l.box, text); if (stick) bottom(this); return; }
+    const { d, box } = this.mail('', at); letter(box, text); this.add(d);
   }
   working(on: boolean, since = Date.now()) {
     if (on === this.busy) return;
     this.busy = on;
     if (on) { this.since = since; this.tick(); const stick = stuck(this); this.talk.append(this.wait); if (stick) bottom(this); }
-    else { this.wait.remove(); if (this.live) { clearTimeout(this.live.timer); letter(this.live.box, this.live.text); this.live.box.parentElement!.className = 'step'; this.live = undefined; } }
+    else { this.wait.remove(); if (this.live) { clearTimeout(this.live.timer); letter(this.live.box, this.live.text); this.live = undefined; } }
   }
   tick() {
     if (!this.busy) return;
@@ -202,7 +217,7 @@ function strip() {
   const focus = (document.activeElement as HTMLElement | null)?.dataset?.chat;
   $('chats').replaceChildren(...[...chats.values()].map((c, i) => {
     const w = workerOf(c), state = c.asks.size ? 'ask' : c.busy ? 'busy' : c.unread ? 'mail' : '', title = c.row.title || 'Chat nuevo';
-    const d = el('div', `chat ${state && `s-${state}`}${c === here ? ' on' : ''}`), go = button('', 'go', () => post({ t: 'focus', key: c.row.key }));
+    const d = el('div', `chat${state && ` s-${state}`}${c === here ? ' on' : ''}`), go = button('', 'go', () => post({ t: 'focus', key: c.row.key }));
     go.setAttribute('role', 'tab'); go.setAttribute('aria-selected', String(c === here)); go.dataset.chat = c.row.key;
     go.title = `${title} · ${w.name}${{ ask: ' · necesita tu respuesta', busy: ' · trabajando', mail: ' · respuesta sin leer', '': '' }[state]}${i < 9 ? ` (Alt+${i + 1})` : ''}`;
     go.setAttribute('aria-label', go.title);
@@ -265,12 +280,12 @@ function roster() {
   const box = $('staff'), now = workerOf(here);
   box.replaceChildren(el('h2', '', '¿Quién toma el turno?'), el('p', '', here?.busy ? 'Este chat está trabajando: quien elijas empezará uno nuevo.' : 'Quien elijas atenderá este chat con su cuenta.'));
   for (const w of workers) {
-    const row = el('div', `person${w === now ? ' on' : ''}`), take = button('', 'take', () => { if (here && w !== now) post({ t: 'shift', key: here.row.key, worker: w.id }); staff(false); });
-    const info = el('span'); info.append(el('b', '', w.name + (w === now ? ' · en turno' : '')), el('small', '', w.email ?? (w.own ? 'Sin iniciar sesión' : 'Cuenta de este equipo')));
-    take.append(face(w.look), info); row.append(take);
+    const card = el('div', `card${w === now ? ' on' : ''}`), row = el('div', 'person'), take = button('', 'take', () => { if (here && w !== now) post({ t: 'shift', key: here.row.key, worker: w.id }); staff(false); });
+    const info = el('span'); info.append(el('b', '', w.name), el('small', '', w.email ?? (w.own ? 'Sin iniciar sesión' : 'Cuenta de este equipo')));
+    take.append(face(w.look), info); row.append(take); if (w === now) row.append(el('span', 'pill ok', 'En turno'));
     if (!w.email) row.append(button('Iniciar sesión', 'alt', () => post({ t: 'login', worker: w.id })));
     row.append(button('Editar', 'alt', () => edit(w)));
-    box.append(row); if (w.usage) box.append(uses(w.usage));
+    card.append(row); if (w.usage) card.append(uses(w.usage)); box.append(card);
   }
   const btns = el('div', 'btns'); btns.append(button('+ Contratar a alguien', '', () => edit()), button('Volver', 'alt', () => staff(false)));
   box.append(btns);
@@ -331,26 +346,26 @@ const ago = (w: number) => { const m = Math.round((Date.now() - w) / 60000); ret
 // ───────── Preguntas ─────────
 function askCard(c: Chat, a: Ask) {
   c.asks.get(a.id)?.remove();
-  const card = el('div', 'ask'), btns = el('div', 'btns');
+  const card = el('div', 'ask'), tag = (t: string) => card.append(el('span', 'tag', t)), btns = el('div', 'btns');
   const reply = (answer: Answer) => post({ t: 'answer', key: c.row.key, id: a.id, answer });
   const note = el('input'); note.type = 'text'; note.placeholder = 'Opcional: dile qué hacer en su lugar'; note.setAttribute('aria-label', note.placeholder);
-  const no = (t: string) => button(t, 'alt', () => reply({ allow: false, feedback: note.value.trim() || undefined }));
+  const no = (t: string, cls = 'alt') => button(t, cls, () => reply({ allow: false, feedback: note.value.trim() || undefined }));
   if (a.kind === 'permission') {
-    card.append(el('h3', '', `¿Me das permiso? ${a.title}`));
+    tag('Permiso necesario'); card.append(el('h3', '', `¿Me das permiso? ${a.title}`));
     if (a.reason) card.append(el('p', '', a.reason));
     if (a.screen.lines.length) { const c = el('div', 'code'); code(a.screen.lines, c); card.append(c); }
-    btns.append(button('Permitir', '', () => reply({ allow: true })), no('Rechazar'));
+    btns.append(button('Permitir', 'allow', () => reply({ allow: true })), no('Rechazar', 'reject'));
     if (a.always) btns.append(button(a.always, 'alt', () => reply({ allow: true, always: true })));
     card.append(note, btns);
   } else if (a.kind === 'plan') {
     const body = el('div', 'letter'); body.innerHTML = md.render(a.plan || 'El plan está listo.');
-    btns.append(button('Aprobar plan', '', () => reply({ allow: true })), no('Seguir planeando'));
-    card.append(el('h3', '', 'Este es mi plan'), body, note, btns);
+    btns.append(button('Aprobar plan', 'allow', () => reply({ allow: true })), no('Seguir planeando'));
+    tag('Plan'); card.append(el('h3', '', 'Este es mi plan'), body, note, btns);
   } else if (a.kind === 'account') {
-    btns.append(button('Continuar con la cuenta actual', '', () => reply({ allow: true })), button('No enviar', 'alt', () => reply({ allow: false })));
-    card.append(el('h3', '', `¿${workerOf(c).name} continúa este chat con su cuenta?`), el('p', '', a.detail), btns);
+    btns.append(button('Continuar con la cuenta actual', 'allow', () => reply({ allow: true })), button('No enviar', 'alt', () => reply({ allow: false })));
+    tag('Cambio de cuenta'); card.append(el('h3', '', `¿${workerOf(c).name} continúa este chat con su cuenta?`), el('p', '', a.detail), btns);
   } else {
-    const form = el('form');
+    const form = el('form'); tag('Pregunta');
     const read = a.questions.map((q, n) => {
       const f = el('fieldset'), other = el('input'); f.append(el('legend', '', q.question));
       const inputs = q.options.map(o => { const l = el('label'), i = el('input'); i.type = q.multiSelect ? 'checkbox' : 'radio'; i.name = `${a.id}-${n}`; i.value = o.label; l.append(i, ` ${o.label}`); if (o.description) l.append(el('small', '', o.description)); f.append(l); return i; });
@@ -358,7 +373,7 @@ function askCard(c: Chat, a: Ask) {
       if (!q.multiSelect) other.oninput = () => { if (other.value) inputs.forEach(i => { i.checked = false; }); };
       return () => [...inputs.filter(i => i.checked).map(i => i.value), other.value.trim()].filter(Boolean).join(', ');
     });
-    const go = el('button', '', 'Responder'); go.type = 'submit';
+    const go = el('button', 'allow', 'Responder'); go.type = 'submit';
     form.onsubmit = e => { e.preventDefault(); const r = read.map(f => f()); const miss = r.findIndex(x => !x); if (miss >= 0) return void form.querySelectorAll('fieldset')[miss].querySelector('input')!.focus(); reply({ allow: true, answers: Object.fromEntries(a.questions.map((q, i) => [q.question, r[i]])) }); };
     btns.append(go, button('No responder', 'alt', () => reply({ allow: false }))); form.append(btns); card.append(form);
   }
@@ -380,7 +395,7 @@ const doing = (h: Room) => (h.row.status === 'work' ? [...h.chat.rows.values()].
 function helped(c: Chat, row: Helper) {
   let h = c.helpers.get(row.id); const before = h?.row.status;
   if (!h) {
-    const cast = helperCast(row), chat = new Chat({ ...c.row, key: c.row.key, title: row.name }, true);
+    const cast = helperCast(row), chat = new Chat({ ...c.row, key: c.row.key, title: row.name }, cast);
     h = { row, chat, ...cast }; c.helpers.set(row.id, h);
     if (row.prompt) chat.said(row.prompt);
     if (!replaying && row.status === 'work') { h.came = performance.now(); chat.director.push({ anim: 'mail', label: 'Encargo nuevo', screen: mailScreen(row.prompt, 'Encargo') }, { anim: 'readmail', label: 'Leyendo el encargo' }, { anim: 'think' }); }
@@ -410,7 +425,7 @@ let waiting = '';
 function crew() {
   for (const d of here?.talk.querySelectorAll<HTMLElement>('.doorway') ?? []) (d as any).fill();
   const n = [...here?.helpers.values() ?? []].filter(h => h.row.status === 'work').length, b = $('crew');
-  b.hidden = !n; b.replaceChildren(el('i'), String(n), el('span', '', n === 1 ? 'ayudante' : 'ayudantes')); b.setAttribute('aria-label', `${plural(n, 'ayudante', 'ayudantes')} trabajando`);
+  b.hidden = !n; b.replaceChildren(svg('M8 7.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2M3 13.6c.4-2.7 2.3-4 5-4s4.6 1.3 5 4'), String(n), el('span', '', n === 1 ? 'ayudante' : 'ayudantes')); b.setAttribute('aria-label', `${plural(n, 'ayudante', 'ayudantes')} trabajando`);
   if (waiting && here?.helpers.has(waiting)) { const h = here.helpers.get(waiting)!; waiting = ''; requestAnimationFrame(() => visit(h)); }
 }
 function visit(h: Room) {
@@ -427,7 +442,7 @@ function leave() { const h = inside; inside = undefined; map = false; show(); if
 function details() {
   const h = inside; if (!h) return;
   const r = h.row, m = $('hmeta');
-  m.replaceChildren(el('b', r.status, STATUS[r.status]), ['', lasted(r), r.tokens && `${thousands(r.tokens)} tokens`, h.role, modelName(r.model), r.back && 'en segundo plano'].filter((x, i) => !i || x).join(' · '));
+  m.replaceChildren(el('span', `pill ${r.status}`, STATUS[r.status]), ...[lasted(r), r.tokens && `${thousands(r.tokens)} tokens`, h.role, modelName(r.model), r.back && 'En segundo plano'].flatMap(x => (x ? [el('span', 'pill', x)] : [])));
   $('dismiss').hidden = r.status !== 'work' || !r.task;
 }
 function openMap() { inside = undefined; map = true; chart(); show(); $('leave').focus(); }
@@ -435,15 +450,15 @@ function openMap() { inside = undefined; map = true; chart(); show(); $('leave')
 function chart() {
   const box = $('map'), c = here; if (!c) return;
   const focus = (document.activeElement as HTMLElement | null)?.dataset?.room, w = workerOf(c);
-  const item = (look: Look, title: string, sub: string, side: string, state: string, run: () => void, id = '') => {
-    const b = button('', `seat ${state}`, run), t = el('span'); t.append(el('b', '', title), el('small', '', sub)); b.append(face(look), t, el('small', 'side', side)); b.dataset.room = id; return b;
+  const item = (look: Look, title: string, doing: string, sub: (string | number | undefined)[], state: string, pill: string, run: () => void, id = '') => {
+    const b = button('', 'seat', run), t = el('span'); t.append(el('b', '', title)); if (doing) t.append(el('small', 'now', doing)); t.append(el('small', '', sub.filter(Boolean).join(' · '))); b.append(face(look), t, el('span', `pill ${state}`, pill)); b.dataset.room = id; return b;
   };
   const under = (parent?: string): HTMLElement | '' => {
     const list = [...c.helpers.values()].filter(h => (h.row.parent && c.helpers.has(h.row.parent) ? h.row.parent : undefined) === parent); if (!list.length) return '';
-    const ul = el('ul'); for (const h of list) { const li = el('li'); li.append(item(h.look, h.row.name, [doing(h), h.role, modelName(h.row.model)].filter(Boolean).join(' · '), [lasted(h.row), h.row.tokens && `${thousands(h.row.tokens)} tokens`].filter(Boolean).join('\n'), h.row.status, () => visit(h), h.row.id), under(h.row.id)); ul.append(li); }
+    const ul = el('ul'); for (const h of list) { const li = el('li'); li.append(item(h.look, h.row.name, h.row.status === 'work' ? doing(h) : '', [lasted(h.row), h.row.tokens && `${thousands(h.row.tokens)} tokens`, h.role, modelName(h.row.model)], h.row.status, h.row.status === 'past' ? 'Anterior' : STATUS[h.row.status], () => visit(h), h.row.id), under(h.row.id)); ul.append(li); }
     return ul;
   };
-  box.replaceChildren(item(w.look, c.row.title || 'Chat nuevo', [`${w.name}, en turno`, modelName(c.running)].filter(Boolean).join(' · '), '', c.busy ? 'work' : 'ok', leave), under());
+  box.replaceChildren(item(w.look, c.row.title || 'Chat nuevo', '', [w.name, modelName(c.running)], 'ok', 'En turno', leave), under());
   if (focus) box.querySelector<HTMLElement>(`[data-room="${focus}"]`)?.focus();
 }
 /** Dibuja la oficina abierta; también aquí una acción larga acaba en descanso con el móvil. */
@@ -464,6 +479,12 @@ function remembered(s?: MemoryState) {
 
 // ───────── Mensajes de la extensión ─────────
 const mailScreen = (text: string, title: string): Screen => ({ app: 'mail', title, lines: text.split('\n').slice(0, 5).map(t => ({ k: ' ', t })) });
+/** Añade algo al detalle plegable de una acción. */
+function unfold(li: HTMLElement, node: HTMLElement, open = false) {
+  const d = li.querySelector('details')!; let box = d.querySelector('.body');
+  if (!box) { box = el('div', 'body'); d.append(box); d.classList.remove('bare'); d.querySelector('summary')!.removeAttribute('tabindex'); }
+  box.append(node); if (open) d.open = true;
+}
 const firstLine = (s: string) => s.split('\n').find(x => x.trim())?.replace(/[#*`]/g, '').trim().slice(0, 160) ?? '';
 
 function on(c: Chat, m: ToView) {
@@ -473,24 +494,24 @@ function on(c: Chat, m: ToView) {
     case 'cache': c.cache = m.cache; if (c === here) cacheClock(); return;
     case 'setup': c.setup = m.setup; c.running = m.running ?? (m.setup.model ? undefined : c.running); break;
     case 'user':
-      c.said(m.text, m.images); c.working(true); chime(880, 1175);
+      c.said(m.text, m.images, m.at); c.working(true); chime(880, 1175);
       c.director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo') }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
       break;
     case 'think': c.working(true); c.director.push({ anim: 'think' }); break;
     case 'wait': c.add(el('div', 'mark', m.label)); c.director.push({ anim: 'coffee', label: m.label }); break;
     case 'mark': c.add(el('div', 'mark', m.text)); break;
     case 'delta': c.delta(m.text); return;
-    case 'text': c.text(m.text); break;
+    case 'text': c.text(m.text, m.at); break;
     case 'action': {
-      const a = m.action, d = el('span'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');
-      d.append(el('b', '', verb), ' ', a.path ? button(what, 'link', () => post({ t: 'file', path: a.path! })) : what);
+      const a = m.action, li = el('div', 'act run'), fold = el('details', 'bare'), d = el('summary', 'head'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');
+      d.append(el('b', '', verb), ' ', a.path ? button(what, 'link what', () => post({ t: 'file', path: a.path! })) : el('span', 'what', what)); d.title = a.label;
+      d.tabIndex = -1; d.onclick = e => { if (fold.classList.contains('bare')) e.preventDefault(); };
       if (a.missing) { const s = el('span', 'missing', 'sin animación'); s.title = `Puedes pedir una animación para: ${a.screen.title}`; d.append(s); }
-      const li = c.step('run', d); c.rows.set(a.id, li);
+      fold.append(d); li.append(fold); c.add(li); c.rows.set(a.id, li);
       if (a.tool === 'Agent' || a.tool === 'Task') li.append(doorway(c, a.id));
       if (a.screen.lines.length) {
-        const box = el('details'), body = el('div', 'code'), diff = a.screen.app === 'editor' || a.screen.app === 'folder';
-        code(a.screen.lines, body); box.open = diff || a.anim === 'plan';
-        box.append(el('summary', '', diff ? 'Cambio' : a.anim === 'terminal' ? 'Comando y salida' : 'Detalle'), body); li.append(box);
+        const lines = el('div', 'code'), diff = a.screen.app === 'editor' || a.screen.app === 'folder';
+        code(a.screen.lines, lines); unfold(li, lines, diff || a.anim === 'plan');
       }
       if (a.screen.app === 'memory' && c === here && !replaying) office.glow();
       if (a.anim !== 'ask') c.director.push({ anim: a.anim, screen: a.screen, label: a.label });
@@ -501,14 +522,12 @@ function on(c: Chat, m: ToView) {
       c.failed = !m.ok;
       if (li) {
         const stick = stuck(c);
-        li.classList.remove('run'); li.classList.add(m.ok ? 'ok' : 'bad');
-        if (m.summary) li.querySelector('.head')!.after(el('div', 'sum', m.summary));
+        li.classList.remove('run'); li.classList.add(m.ok ? 'ok' : m.denied ? 'denied' : 'bad');
+        const why = !m.ok && (m.summary?.length ?? 0) > 24;
+        if (m.summary) { const s = el('span', 'sum', why ? (m.denied ? 'Rechazada' : 'Falló') : m.summary); s.title = m.summary; li.querySelector('.head')!.append(s); }
+        if (why) unfold(li, el('div', 'why', m.summary), !m.denied);
         // La salida solo aporta si dice más que el resumen.
-        if (m.output && m.output !== m.summary) {
-          let box = li.querySelector('details');
-          if (!box) { box = el('details'); box.append(el('summary', '', 'Resultado')); li.append(box); }
-          box.append(el('div', 'code out', m.output));
-        }
+        if (m.output && m.output !== m.summary) unfold(li, el('div', 'code out', m.output));
         if (stick) bottom(c);
       }
       if (!m.ok && !m.denied) c.director.push({ anim: 'fail', label: m.summary });
@@ -517,7 +536,7 @@ function on(c: Chat, m: ToView) {
     case 'memory': {
       const { kind, label, items } = m.note, d = el('span'), [verb, ...rest] = label.split(' '); d.append(el('b', '', verb), ` ${rest.join(' ')}`);
       if (kind === 'ready') { c.add(el('div', 'mark', label)); break; }
-      const li = c.step(`memo ${kind}`, d), list = el('div', 'notes');
+      const li = el('div', `memo ${kind}`), list = el('div', 'notes'); d.className = 'head'; li.append(d); c.add(li);
       for (const i of items) { const r = el('div'), name = button(i.title, 'link', () => post({ t: 'file', path: i.path })); if (i.type) r.append(el('i', '', i.type)); r.append(name); if (i.stale) { const s = el('span', 'missing', 'por revisar'); s.title = 'El código que lo respaldaba cambió: puede estar desactualizado.'; r.append(s); } list.append(r); }
       li.append(list);
       if (kind === 'nudge') li.append(button('Enviar a auditar', 'alt', () => { if (!c.busy) post({ t: 'send', key: c.row.key, text: '/audit' }); }));
@@ -535,11 +554,11 @@ function on(c: Chat, m: ToView) {
       if (m.status === 'ok') { chime(784, 988, 1319); c.director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' }); }
       else if (m.status === 'stopped') { c.add(el('div', 'mark', m.text === 'Me detuve.' ? 'Detenido' : m.text)); c.director.clear(); c.director.push({ anim: 'idle' }); }
       else {
-        const d = el('div'), btns = el('div', 'btns'); d.append(m.text);
+        const d = el('div', 'trouble'), btns = el('div', 'btns'); d.append(el('b', '', m.login ? 'Sin iniciar sesión' : m.limit ? 'Límite del plan alcanzado' : 'Algo salió mal'), m.text);
         if (m.login) btns.append(button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
         if (m.limit) btns.append(button('Continuar', 'alt', () => post({ t: 'continue', key: c.row.key })));
         if (btns.childNodes.length) d.append(btns);
-        c.step('bad', d); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
+        c.add(d); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
       }
       break;
     }
@@ -794,8 +813,8 @@ $('crew').onclick = () => { if (map || inside) leave(); else openMap(); };
 $('upmap').onclick = openMap; $('leave').onclick = leave;
 $('dismiss').onclick = () => { if (here && inside) post({ t: 'stophelper', key: here.row.key, id: inside.row.id }); };
 document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
-new ResizeObserver(() => { const stick = atEnd(); document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`); if (stick) toEnd(); }).observe($('composer'));
-new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`)).observe($('asks'));
+new ResizeObserver(() => { const stick = atEnd(); document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`); if (stick) toEnd(); }).observe($('composer'));
+new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`)).observe($('asks'));
 
 // Tamaño de la oficina
 const scene = document.querySelector<HTMLElement>('.scene')!, split = $('split');
@@ -805,10 +824,10 @@ const resize = (px?: number) => {
   api.setState({ ...api.getState(), scene: px });
 };
 resize(api.getState()?.scene);
-split.onpointerdown = e => { split.setPointerCapture(e.pointerId); const y = e.clientY, h = scene.offsetHeight; split.onpointermove = v => resize(h + v.clientY - y); };
+split.onpointerdown = e => { split.setPointerCapture(e.pointerId); const y = e.clientY, h = scene.clientHeight; split.onpointermove = v => resize(h + v.clientY - y); };
 split.onpointerup = split.onpointercancel = () => { split.onpointermove = null; };
 split.ondblclick = () => resize();
-split.onkeydown = e => { const d = e.key === 'ArrowUp' ? -20 : e.key === 'ArrowDown' ? 20 : 0; if (d) { e.preventDefault(); resize(scene.offsetHeight + d); } };
+split.onkeydown = e => { const d = e.key === 'ArrowUp' ? -20 : e.key === 'ArrowDown' ? 20 : 0; if (d) { e.preventDefault(); resize(scene.clientHeight + d); } };
 document.addEventListener('keydown', e => {
   const n = e.altKey && !e.ctrlKey && !e.metaKey ? /^Digit([1-9])$/.exec(e.code) : null;
   const c = n ? [...chats.values()][Number(n[1]) - 1] : undefined;

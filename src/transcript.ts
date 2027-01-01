@@ -2,7 +2,7 @@ import { describe, outputText, resultText, summarize } from './actions.ts';
 import { needsApproval } from './memory.ts';
 import type { ToView } from './protocol.ts';
 
-interface Row { type: string; message?: any; parent_tool_use_id?: string | null; origin?: { kind?: string } }
+interface Row { type: string; message?: any; parent_tool_use_id?: string | null; origin?: { kind?: string }; timestamp?: string }
 
 /** Quita de un mensaje del usuario lo que añadió el editor o Claude Code. Vacío = no lo escribió la persona. */
 export function userText(raw: string): string {
@@ -19,10 +19,11 @@ export function toEvents(rows: Row[], cwd: string, memory = false): ToView[] {
   const out: ToView[] = [], tools = new Map<string, { tool: string; input: any }>();
   for (const m of rows) {
     if (m.parent_tool_use_id) continue;
+    const when = Date.parse(m.timestamp ?? ''), at = when ? { at: when } : {};
     const c = m.message?.content, blocks: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : [];
     if (m.type === 'assistant') {
       for (const b of blocks) {
-        if (b.type === 'text' && b.text?.trim()) out.push({ t: 'text', text: b.text });
+        if (b.type === 'text' && b.text?.trim()) out.push({ t: 'text', text: b.text, ...at });
         else if (b.type === 'tool_use') { tools.set(b.id, { tool: b.name, input: b.input ?? {} }); out.push({ t: 'action', action: describe(b.name, b.input ?? {}, b.id, cwd, undefined, memory) }); }
       }
     } else if (m.type === 'user') {
@@ -43,7 +44,7 @@ export function toEvents(rows: Row[], cwd: string, memory = false): ToView[] {
       if (/^This session is being continued from a previous conversation/.test(raw) || /^<(artifact-content-authored-by-others|tools-used-before-summary)\b/.test(raw)) { if (out.at(-1)?.t !== 'mark') out.push({ t: 'mark', text: 'Conversación resumida para liberar espacio' }); continue; }
       if (['peer', 'task-notification', 'coordinator', 'observer', 'auto-continuation'].includes(m.origin?.kind ?? '')) continue;
       const text = userText(raw);
-      if (text || images) out.push({ t: 'user', text, images: images || undefined });
+      if (text || images) out.push({ t: 'user', text, images: images || undefined, ...at });
     }
   }
   return out;

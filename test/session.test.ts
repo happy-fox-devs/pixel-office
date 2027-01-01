@@ -110,6 +110,7 @@ test('historial: conversación completa sin mensajes internos', () => {
     u([{ type: 'image' }, { type: 'text', text: '<ide_opened_file>x.ts</ide_opened_file>mira' }]),
   ], '/p');
   assert.deepEqual(e.map(x => x.t), ['user', 'text', 'action', 'end', 'text', 'mark', 'mark', 'user']);
+  assert.deepEqual(toEvents([u('hola', { timestamp: '2027-01-01T10:00:00.000Z' })], '/p'), [{ t: 'user', text: 'hola', images: undefined, at: Date.UTC(2027, 0, 1, 10) }]);
   assert.deepEqual(e.at(-1), { t: 'user', text: 'mira', images: 1 }); assert.equal((e[3] as any).output, 'a\nb');
 });
 test('texto del usuario: respeta HTML y muestra los comandos', () => {
@@ -173,7 +174,7 @@ test('adjuntos y contexto del editor; un comando va sin contexto', async () => {
   const got: any[] = []; const r = rig(async function* (c) { got.push(c); yield ok('x'); });
   await r.s.send('mira', [{ media: 'image/png', data: 'AA' }], '<ide_opened_file>a.ts</ide_opened_file>'); await tickle();
   assert.deepEqual(got[0].map((b: any) => b.type), ['image', 'text', 'text']); assert.equal(got[0][2].text, 'mira');
-  assert.deepEqual(r.out[0], { t: 'user', text: 'mira', images: 1 });
+  const { at, ...first } = r.out[0] as any; assert.deepEqual(first, { t: 'user', text: 'mira', images: 1 }); assert.ok(Math.abs(Date.now() - at) < 5000);
   await r.s.send('/compact', [], 'nota'); await tickle(); assert.equal(got[1], '/compact');
 });
 test('modelo y esfuerzo: al empezar y en marcha; si falla, vuelve al anterior', async () => {

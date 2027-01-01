@@ -65,11 +65,11 @@ export interface ChatRow { key: string; worker: string; title: string; session?:
 
 /** Mensajes de un chat concreto. */
 export type ToView =
-  | { t: 'user'; text: string; images?: number }
+  | { t: 'user'; text: string; images?: number; /** Cuándo se envió. */ at?: number }
   /** Trozo de la respuesta que se está escribiendo. */
   | { t: 'delta'; text: string }
   /** Texto completo de Claude; sustituye a los trozos. */
-  | { t: 'text'; text: string }
+  | { t: 'text'; text: string; at?: number }
   /** Separador: cambio de turno, resumen, detenido. */
   | { t: 'mark'; text: string }
   | { t: 'think' }
