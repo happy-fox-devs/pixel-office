@@ -236,7 +236,7 @@ export class Session {
         }
         if (m.subtype === 'task_notification' && this.back.has(m.task_id)) {
           const name = this.back.get(m.task_id)!; this.back.delete(m.task_id); this.tellBack();
-          if (!m.reason) emit({ t: 'news', ok: m.status === 'completed', text: `${{ completed: 'Terminó', failed: 'Falló', stopped: 'Se detuvo' }[m.status]} «${name}»` });
+          if (!m.reason) emit({ t: 'news', ok: m.status === 'completed', text: `${{ completed: 'Terminó', failed: 'Falló', stopped: 'Se detuvo' }[m.status]} «${name}»`, ...(this.helpers.has(m.task_id) && { helper: true }) });
         }
         if (m.subtype === 'background_tasks_changed') {
           // Lo que desaparece sin aviso lo recoge su propia notificación, si llega.

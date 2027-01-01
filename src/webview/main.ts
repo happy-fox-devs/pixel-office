@@ -64,17 +64,21 @@ function frame(now: number) {
   if (free) shot = breaks.next(now) ?? (here!.back.length ? waitingFor(here!) : shot); else if (!news) breaks.stop();
   shown = shot;
   office.visitors = !editing && !demo && !rest && here ? callers(here, now) : NOBODY;
+  // Si está en el parque, vuelve para recibir al ayudante.
+  if (free && shot.anim === 'park' && office.visitors.size) { breaks.stop(); shown = shot = IDLE; }
+  office.buzz = c0?.buzz && now - c0.buzz.since < BUZZ && !editing && !demo ? c0.buzz : undefined;
+  const met = !editing && !demo ? office.meeting : undefined;
   office.away = !!rest && !editing && !demo;
-  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : news ? `Mensaje: ${news.text}` : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim];
+  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : news ? `Mensaje: ${news.text}` : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : met ? (!met.brings ? `Encargo entregado: ${met.name}` : met.bad ? `Vuelve sin lograrlo: ${met.name}` : `Informe recibido: ${met.name}`) : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
 }
-const NOBODY = new Map<string, Visitor>(), VISIT = 3600;
-/** Los agentes de la memoria pasan a recoger su encargo y vuelven a entregar el informe. */
+const NOBODY = new Map<string, Visitor>(), VISIT = 20000, BUZZ = 2700;
+/** Los ayudantes pasan a recoger su encargo y vuelven a entregar el informe. Si hay cola, esperan su turno. */
 function callers(c: Chat, now: number) {
   let out: Map<string, Visitor> | undefined;
   for (const h of c.helpers.values()) for (const [at, brings] of [[h.came, false], [h.back, true]] as const)
-    if (h.row.kind && at && now - at < VISIT) (out ??= new Map()).set(`${h.row.id}${brings}`, { look: h.look, brings });
+    if (at && now - at < VISIT) (out ??= new Map()).set(`${h.row.id}${brings}${at}`, { who: h.row.id, name: h.row.name, look: h.look, brings, bad: brings && h.row.status === 'bad', memory: !!h.row.kind });
   return out ?? NOBODY;
 }
 const IDLE: Shot = { anim: 'idle' };
@@ -125,7 +129,7 @@ class Chat {
   busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
   helpers = new Map<string, Room>(); private helper?: { look: Look; role: string };
   /** Tareas en segundo plano y el aviso de la última que terminó. */
-  back: string[] = []; jobs: Job[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number };
+  back: string[] = []; jobs: Job[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number }; /** Terminó algo mientras trabajaba. */ buzz?: { ok: boolean; since: number };
   get writing() { return !!this.live; }
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
@@ -411,10 +415,11 @@ function helped(c: Chat, row: Helper) {
     if (row.prompt) chat.said(row.prompt);
     if (!replaying && row.status === 'work') { h.came = performance.now(); chat.director.push({ anim: 'mail', label: 'Encargo nuevo', screen: mailScreen(row.prompt, 'Encargo') }, { anim: 'readmail', label: 'Leyendo el encargo' }, { anim: 'think' }); }
   }
+  else if (!replaying && row.status === 'work' && before !== 'work') h.came = performance.now(); // Se le pidió seguir
   h.row = row; h.chat.working(row.status === 'work', row.since);
   if (row.status !== 'work' && before !== row.status) {
     for (const li of h.chat.rows.values()) li.classList.remove('run'); h.chat.rows.clear();
-    if (!replaying && before) { h.back = performance.now(); h.chat.director.push(...(row.status === 'ok' ? [{ anim: 'send', label: 'Enviando su informe' }, { anim: 'success' }] : row.status === 'bad' ? [{ anim: 'fail' }] : []) as Shot[], { anim: 'idle' }); }
+    if (!replaying && before) { if (row.status !== 'stopped') h.back = performance.now(); h.chat.director.push(...(row.status === 'ok' ? [{ anim: 'send', label: 'Enviando su informe' }, { anim: 'success' }] : row.status === 'bad' ? [{ anim: 'fail' }] : []) as Shot[], { anim: 'idle' }); }
   }
   now(h); if (c === here && !replaying) crew();
   if (inside === h) details(); else if (map && c === here) chart();
@@ -556,8 +561,11 @@ function on(c: Chat, m: ToView) {
       polled = 0; heard(m.text, m.cut); return;
     case 'news':
       c.add(el('div', `news${m.ok ? '' : ' bad'}`, m.text));
-      // Si ya está con otra cosa, no lo interrumpe.
-      if (!c.busy && !replaying) { c.news = { ...m, until: performance.now() + NOTICE }; chime(988, 1319); }
+      if (replaying) break;
+      chime(988, 1319);
+      // Un ayudante trae el informe en mano. Si ya está con otra cosa, el móvil solo vibra en la mesa.
+      if (m.helper) break;
+      if (c.busy) c.buzz = { ok: m.ok, since: performance.now() }; else c.news = { ...m, until: performance.now() + NOTICE };
       break;
     case 'action': {
       const a = m.action, li = el('div', 'act run'), fold = el('details', 'bare'), d = el('summary', 'head'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');

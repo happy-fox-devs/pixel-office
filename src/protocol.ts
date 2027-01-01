@@ -80,7 +80,7 @@ export type ToView =
   /** El final de lo que lleva escrito una tarea; sin `text`, no se pudo leer. */
   | { t: 'output'; id: string; text?: string; cut?: boolean }
   /** Algo que estaba en segundo plano terminó. */
-  | { t: 'news'; ok: boolean; text: string }
+  | { t: 'news'; ok: boolean; text: string; /** Era un ayudante: viene en persona. */ helper?: boolean }
   /** Separador: cambio de turno, resumen, detenido. */
   | { t: 'mark'; text: string }
   | { t: 'think' }

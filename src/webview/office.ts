@@ -55,6 +55,7 @@ const ICONS: Record<string, string[]> = {
   gear: ['.#.#.#.', '.#####.', '##...##', '.#####.', '.#.#.#.'],
   heart: ['.#.#.', '#####', '#####', '.###.', '..#..'],
   cross: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
+  check: ['......#', '.....##', '#...##.', '##.##..', '.###...'],
   code: ['..#.#..', '.#...#.', '#.....#', '.#...#.', '..#.#..'],
   note: ['..###', '..#.#', '..#..', '###..', '###..'],
   pad: ['.#####.', '#.###.#', '#######', '##...##'],
@@ -194,7 +195,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
 interface Pose {
   /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
   near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
-  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'cloth' | 'orb';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'failed' | 'cloth' | 'orb';
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
@@ -223,7 +224,7 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
     if (p.hold === 'pizza') { for (let i = 0; i < 4; i++) R(hx - 1 + i, yy - 5 + i, 7 - i * 2, 1, i ? C.yellow : '#b9743a'); R(hx + 1, yy - 4, 1, 1, C.red); R(hx + 3, yy - 3, 1, 1, C.red); }
     if (p.hold === 'can') { R(hx, yy - 3, 8, 7, C.metalD); R(hx + 1, yy - 3, 6, 6, C.green); R(hx + 8, yy - 1, 3, 1, C.metalD); R(hx + 10, yy - 2, 2, 1, C.metalD); R(hx + 2, yy - 5, 4, 1, C.metalD); }
     if (p.hold === 'guitar') { R(-7, -17 + y, 11, 9, C.woodD); R(-6, -16 + y, 9, 7, '#d98b4a'); R(-3, -14 + y, 3, 3, C.ink); for (let i = 0; i < 11; i++) R(3 + i, -14 - Math.floor(i * 0.6) + y, 2, 2, C.woodD); R(13, -22 + y, 4, 3, C.ink); }
-    if (p.hold === 'folder') { R(hx - 3, yy - 8, 11, 10, C.ink); R(hx - 2, yy - 7, 9, 8, '#d9a93a'); R(hx - 1, yy - 8, 7, 2, C.paper); R(hx - 2, yy - 5, 9, 6, C.yellow); R(hx + 1, yy - 3, 3, 2, C.hoodieD); }
+    if (p.hold === 'folder' || p.hold === 'failed') folder(R, hx, yy, p.hold === 'failed');
     if (p.hold === 'cloth') { R(hx - 1, yy - 3, 7, 4, C.paper); R(hx + 1, yy + 1, 5, 2, '#d8cfba'); }
     if (p.hold === 'orb') { R(hx - 1, yy - 6, 6, 6, C.ink); R(hx, yy - 5, 4, 4, '#5fe0d0'); R(hx, yy - 5, 2, 2, C.paper); }
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
@@ -443,9 +444,24 @@ function paperwork(g: G, n: number, t: number) {
   if (n >= 3) { const [x, y] = iso(116, 66, h * 2 + 4); rect(g, x - 2, y - 4, 5, 5, C.red); rect(g, x, y - 3, 1, 2, '#fff'); rect(g, x, y, 1, 1, '#fff'); if (Math.floor(t / 600) % 4 === 0) rect(g, x - 2, y - 6, 5, 1, C.red); }
 }
 /** Alguien de otra oficina que pasa un momento por esta. */
-export interface Visitor { look: Look; /** Trae una carpeta; si no, viene a recogerla. */ brings: boolean }
-const SEATS = [{ x: 66, y: 112 }, { x: 92, y: 114 }, { x: 44, y: 92 }];
-interface Guest extends Visitor { id: string; seat: number; pos: { x: number; y: number }; since: number; walking: boolean; out: boolean; dir: Pt }
+export interface Visitor { who: string; name: string; look: Look; /** Trae una carpeta; si no, viene a recogerla. */ brings: boolean; /** Su trabajo falló. */ bad?: boolean; /** Es de la memoria. */ memory?: boolean }
+const SEATS = [{ x: 32, y: 72 }, { x: 62, y: 100 }, { x: 92, y: 102 }];
+interface Guest extends Visitor { id: string; pos: { x: number; y: number }; /** Está junto a quien está en turno; `since` cuenta la entrega. */ near?: boolean; since: number; walking: boolean; out: boolean; dir: Pt }
+/** La entrega: suelta la carpeta, la recibe el otro y se despiden. */
+const GIVE = 450, TAKE = 750, HANDOVER = 1700;
+/** Al lado de alguien, donde se vean los dos. */
+const beside = (p: { x: number; y: number }) => (p.x < 40 && p.y > 60 ? { x: p.x + 18, y: p.y - 15 } : { x: p.x - 15, y: p.y + 18 });
+function folder(R: (x: number, y: number, w: number, h: number, c: string) => void, x: number, y: number, bad?: boolean) {
+  R(x - 3, y - 8, 11, 10, C.ink); R(x - 2, y - 7, 9, 8, '#d9a93a'); R(x - 1, y - 8, 7, 2, C.paper); R(x - 2, y - 5, 9, 6, C.yellow);
+  if (bad) for (let i = 0; i < 5; i++) { R(x + i, y - 5 + i, 1, 1, '#b3202c'); R(x + 4 - i, y - 5 + i, 1, 1, '#b3202c'); } else R(x + 1, y - 3, 3, 2, C.hoodieD);
+}
+/** El móvil vibra sobre la mesa: algo terminó y no hace falta parar. */
+function buzz(g: G, x: number, y: number, ok: boolean, t: number, still: boolean) {
+  const on = !still && t % 900 < 500; x = Math.round(x + (on ? (Math.floor(t / 60) % 2 ? 1 : 0) : 0)); y = Math.round(y);
+  rect(g, x - 5, y - 4, 11, 6, C.ink); rect(g, x - 4, y - 3, 9, 4, ok ? '#5fd08a' : '#f5574f');
+  if (on) for (const d of [-8, 8]) rect(g, x + d, y - 4, 1, 5, C.yellow);
+  bubble(g, x, y - 5, ok ? 'check' : 'cross', ok ? '#2f8f5b' : C.red);
+}
 
 /** Móvil en su soporte, con la terminal a distancia. (x, y) es el suelo. */
 function stand(g: G, x: number, y: number, t: number) {
@@ -546,6 +562,9 @@ export class Office {
   memory?: MemoryState;
   visitors: ReadonlyMap<string, Visitor> = new Map();
   private guests: Guest[] = [];
+  private served = new Set<string>();
+  /** Algo de fondo terminó mientras trabaja. */
+  buzz?: { ok: boolean; since: number };
   /** Momento en que se usó la memoria por última vez. */
   private lit = -1e9;
   private walking = false;
@@ -571,24 +590,34 @@ export class Office {
   }
   /** La memoria se ilumina un momento: alguien la acaba de usar. */
   glow() { this.lit = performance.now(); }
-  private welcome(now: number, dt: number) {
+  /** De uno en uno se acercan a quien está en turno; los demás esperan su vez. */
+  private welcome(now: number, dt: number, free: boolean) {
+    for (const id of this.served) if (!this.visitors.has(id)) this.served.delete(id);
     for (const [id, v] of this.visitors) {
-      if (this.guests.some(v => v.id === id)) continue;
-      const seat = SEATS.findIndex((_, i) => !this.guests.some(v => v.seat === i));
-      if (seat >= 0) this.guests.push({ ...v, id, seat, pos: { ...(this.still ? SEATS[seat] : DOOR) }, since: now, walking: false, out: false, dir: [1, 1] });
+      if (this.guests.length > SEATS.length) break;
+      // Nadie está dos veces en la sala: si aún se está yendo, vuelve después.
+      if (this.served.has(id) || this.guests.some(x => x.who === v.who)) continue;
+      this.served.add(id); this.guests.push({ ...v, id, pos: { ...DOOR }, since: now, walking: false, out: false, dir: [1, 1] });
     }
+    let turn = 0;
     for (const v of this.guests) {
-      v.out = !this.visitors.has(v.id);
-      const to = v.out ? DOOR : SEATS[v.seat], dx = to.x - v.pos.x, dy = to.y - v.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.11;
-      v.walking = far > step && far > 0.5;
-      if (v.walking) { v.pos.x += (dx / far) * step; v.pos.y += (dy / far) * step; v.dir = [dx, dy]; v.since = now; } else v.pos = { ...to };
+      if (v.near && now - v.since > HANDOVER) v.out = true;
+      if (!this.visitors.has(v.id)) v.out = true;
+      const place = v.out ? -1 : turn++, to = place < 0 ? DOOR : place ? SEATS[place - 1] : beside(this.pos);
+      const dx = to.x - v.pos.x, dy = to.y - v.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.11;
+      v.walking = far > step && far > 0.5; v.near = !place && !v.walking;
+      if (v.walking) { v.pos.x += (dx / far) * step; v.pos.y += (dy / far) * step; v.dir = [dx, dy]; } else v.pos = { ...to };
+      // La entrega empieza cuando están los dos y nada los distrae.
+      if (!v.near || !free) v.since = now;
     }
     this.guests = this.guests.filter(v => !v.out || v.walking);
   }
+  /** Quién está entregando o recogiendo ahora. */
+  get meeting(): Visitor | undefined { return this.guests.find(v => v.near && !v.out && v.since < this.last); }
   /** La oficina pasa a ser la de otra persona, sin relevo. */
   seat(who: string, look: Look, tint: string) {
     if (who === this.who) return;
-    this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.entered = -1e9;
+    this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.served.clear(); this.entered = -1e9;
   }
   /** Hay relevo de turno; salir y volver la misma persona no cuenta. */
   get changing() { return !!this.shift && this.shift.who !== this.who; }
@@ -612,7 +641,8 @@ export class Office {
     const rung = (this.phone === 'ok' || this.phone === 'bad') && !this.shift;
     if (!rung) this.rang = 0; else this.rang ||= now;
     // Cuando suena el móvil se queda donde está a mirarlo.
-    const goal = this.shift ? DOOR : rung ? { ...this.pos } : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
+    const host = !rung && !this.shift && this.guests.some(v => v.near && !v.out);
+    const goal = this.shift ? DOOR : rung || host ? { ...this.pos } : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
     this.walking = far > 0.5 && far > step;
     if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
     if (this.shift && !this.walking) {
@@ -629,7 +659,8 @@ export class Office {
     const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
     g.drawImage(this.back, 0, 0);
     if (this.absent) face(g, 'R', 12, 66, 24, 28, 18, '#10121f'); else monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
-    this.welcome(now, dt);
+    this.welcome(now, dt, !this.walking && !leaving && !rung);
+    const met = leaving || rung || this.walking ? undefined : this.guests.find(v => v.near && !v.out), stop = rung || !!met;
     const nearDoor = this.guests.some(v => v.walking && Math.hypot(v.pos.x - DOOR.x, v.pos.y - DOOR.y) < 22);
     if (!this.absent && (leaving || now - this.entered < 500 || nearDoor)) door(g, true);
     // «Ver todas las animaciones» enseña la memoria aunque no esté instalada.
@@ -638,25 +669,26 @@ export class Office {
       ...(mem ? [{ d: 182, draw: () => paperwork(g, this.anim === 'pile' ? Math.max(3, mem.pending) : mem.pending, now) }, { d: 202, draw: () => { cabinet(g); nodes(g, mem, this.still ? 1000 : now, lit); } }] : []),
       ...this.guests.map(v => ({ d: v.pos.x + v.pos.y, draw: () => this.guest(g, v, now) })),
     ].sort((p, q) => p.d - q.d), mine = this.pos.x + this.pos.y;
-    if (!this.walking && !leaving && !rung) a.under?.(g, t);
+    if (!this.walking && !leaving && !stop) a.under?.(g, t);
     const seated = Math.hypot(this.pos.x - SPOTS.desk.x, this.pos.y - SPOTS.desk.y) < 1;
-    const sit = (rung ? seated : a.at === 'desk') && !this.walking && !leaving, desk = SPOTS.desk;
+    const sit = (stop ? seated : a.at === 'desk') && !this.walking && !leaving, desk = SPOTS.desk;
     const [fx, fy] = iso(this.pos.x, this.pos.y);
     const behind = this.pos.x + this.pos.y < desk.x + desk.y;
     const seat = () => { chair(g, desk.x, desk.y, 'base', true); if (!sit) chair(g, desk.x, desk.y, 'back', true); };
     if (!sit && !behind) seat();
-    if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back || rung) chair(g, desk.x, desk.y, 'back', false); }
+    if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back || stop) chair(g, desk.x, desk.y, 'back', false); }
     else if (!empty) { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
     for (const e of extras) if (e.d <= mine) e.draw();
     const ring = now - this.rang;
-    const pose: Pose = rung ? { near: [7, -19], far: [-7, -12], hold: 'mobile', eyes: ring < 600 ? 'open' : this.phone === 'ok' ? 'happy' : 'sad', mouth: ring < 600 ? 'open' : this.phone === 'ok' ? 'smile' : 'sad', lift: ring < 220 ? 3 : 0 } : a.pose(t);
+    const pose: Pose = rung ? { near: [7, -19], far: [-7, -12], hold: 'mobile', eyes: ring < 600 ? 'open' : this.phone === 'ok' ? 'happy' : 'sad', mouth: ring < 600 ? 'open' : this.phone === 'ok' ? 'smile' : 'sad', lift: ring < 220 ? 3 : 0 } : met ? this.receive(met, now) : a.pose(t);
     if (empty) { /* entre un turno y otro */ }
     else if (this.walking) person(g, fx, fy, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] }, this.look);
-    else person(g, fx, fy, { back: !!a.back && !rung, flip: !!a.flip && !rung, sit }, pose, this.look);
-    if (sit && a.back && !rung) chair(g, desk.x, desk.y, 'back', true);
+    else person(g, fx, fy, { back: !!a.back && !stop, flip: met ? iso(met.pos.x, met.pos.y)[0] < fx : !!a.flip && !rung, sit }, pose, this.look);
+    if (sit && a.back && !stop) chair(g, desk.x, desk.y, 'back', true);
     if (!sit && behind) seat();
     for (const e of extras) if (e.d > mine) e.draw();
-    if (!this.walking && !leaving) { if (rung) alert(g, fx, fy - 42, this.phone === 'ok', ring); else a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0)); }
+    if (!this.walking && !leaving) { if (rung) alert(g, fx, fy - 42, this.phone === 'ok', ring); else if (met) this.pass(g, met, now); else a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0)); }
+    if (this.buzz && !this.absent && !rung && this.phone !== 'run') { const [bx, by] = iso(90, 27, 18); buzz(g, bx, by, this.buzz.ok, now - this.buzz.since, this.still); }
     // Luz ambiente; lo que brilla se vuelve a dibujar encima
     const dark = sun >= 1 ? (this.absent ? 0.58 : 0.3) : 0;
     if (dark || sun > 0.6) { g.fillStyle = dark ? `rgba(18,16,58,${dark})` : `rgba(255,120,40,${((sun - 0.6) * 0.32).toFixed(3)})`; g.fillRect(0, 0, W, H); }
@@ -665,7 +697,7 @@ export class Office {
       if (this.absent) { const [zx, zy] = iso(84, 30, 34); for (let i = 0; i < 2; i++) { const y = (now / 90 + i * 9) % 18; rect(g, zx + i * 5 + wave(now + i * 500, 1400, 2), zy - y - 8, 1, 1, '#8f95c8'); } }
     }
     // La pantalla del móvil también brilla de noche. Se coloca donde no tape la actividad.
-    if (this.phone === 'run' && !this.walking && !leaving) { const right = a.at === 'plant'; stand(g, fx + (right ? 22 : -23), fy + (sit ? 5 : 3), now); }
+    if (this.phone === 'run' && !this.walking && !leaving) { const right = a.at === 'plant'; stand(g, fx + (right ? 22 : -23), fy + (sit ? 5 : 3), now); if (this.buzz) bubble(g, fx + (right ? 22 : -23), fy - 20, this.buzz.ok ? 'check' : 'cross', this.buzz.ok ? '#2f8f5b' : C.red); }
     tv(g, this.sky.five, this.sky.week, now);
     this.present();
   }
@@ -686,12 +718,26 @@ export class Office {
     });
   }
 
+  /** Se gira hacia quien llega y le da la carpeta, o la recibe. */
+  private receive(v: Guest, now: number): Pose {
+    const t = now - v.since, has = v.brings ? t > TAKE : t < GIVE;
+    return { near: [t > 250 ? 13 : 8, -20], far: [-7, -12], hold: has ? (v.bad ? 'failed' : 'folder') : undefined, eyes: t < TAKE ? blink(now) : v.bad ? 'sad' : 'happy', mouth: v.bad && t > TAKE ? 'sad' : 'smile' };
+  }
   private guest(g: G, v: Guest, now: number) {
-    const [x, y] = iso(v.pos.x, v.pos.y), t = this.still ? 1000 : now - v.since, full = v.brings !== v.out, [dx, dy] = v.dir;
+    const [x, y] = iso(v.pos.x, v.pos.y), t = now - v.since, [dx, dy] = v.dir, mine = v.brings ? t < GIVE : t > TAKE || v.out, hold = mine && (!v.brings || !v.out) ? (v.bad ? 'failed' : 'folder') : undefined;
     rect(g, x - 7, y - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, x - 5, y - 3, 10, 5, 'rgba(50,25,20,.28)');
-    if (v.walking) return person(g, x, y, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7, -16], far: [-7 - wave(now, 440, 3), -12], hold: full ? 'folder' : undefined }, v.look);
-    person(g, x, y, { back: false, flip: false, sit: false }, { near: [12, -19], far: [4, -17], hold: v.brings || t > 700 ? 'folder' : undefined, eyes: blink(t), mouth: 'smile' }, v.look);
-    bubble(g, x - 2, y - 41, 'seal', '#2f8f5b');
+    if (v.walking) return person(g, x, y, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7, -16], far: [-7 - wave(now, 440, 3), -12], hold }, v.look);
+    const [mx] = iso(this.pos.x, this.pos.y);
+    person(g, x, y, { back: false, flip: !!v.near && mx < x, sit: false }, { near: [v.near && t > 300 ? 13 : 9, -19], far: [-7, -12], hold, eyes: v.bad ? 'sad' : t > TAKE ? 'happy' : blink(now), mouth: v.bad ? 'sad' : Math.floor(t / 170) % 2 && t < GIVE && v.near ? 'open' : 'smile' }, v.look);
+    if (!v.near) return;
+    if (v.bad) bubble(g, x - 2, y - 41, 'cross', C.red); else if (v.memory) bubble(g, x - 2, y - 41, 'seal', '#2f8f5b'); else if (v.brings) bubble(g, x - 2, y - 41, 'check', '#2f8f5b');
+  }
+  /** La carpeta, de una mano a la otra. */
+  private pass(g: G, v: Guest, now: number) {
+    const k = (now - v.since - GIVE) / (TAKE - GIVE); if (k < 0 || k > 1 || this.still) return;
+    const [gx, gy] = iso(v.pos.x, v.pos.y), [mx, my] = iso(this.pos.x, this.pos.y), d = gx < mx ? 1 : -1, a = [gx + 13 * d, gy - 19], b = [mx - 13 * d, my - 20], [p, q] = v.brings ? [a, b] : [b, a];
+    const fx = Math.round(p[0] + (q[0] - p[0]) * k), fy = Math.round(p[1] + (q[1] - p[1]) * k - Math.sin(k * Math.PI) * 3);
+    folder((x, y, w, h, c) => rect(g, x, y, w, h, c), fx, fy, v.bad);
   }
 
   /** Amplía a un múltiplo entero de píxeles reales y deja que el CSS ajuste el resto. */
