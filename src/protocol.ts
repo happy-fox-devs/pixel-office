@@ -30,6 +30,13 @@ export type Mode = 'default' | 'acceptEdits' | 'plan';
 export interface Mail { from: 'me' | 'claude'; text: string }
 export interface SessionRow { id: string; title: string; when: number }
 
+export interface Look { skin: string; hair: string; style: 'short' | 'long' | 'curly' | 'bun' | 'bald'; top: string; pants: string; extra: 'none' | 'glasses' | 'headphones' | 'cap' | 'beard' }
+/** Un personaje: atiende con una cuenta de Claude. `own` = tiene su propio inicio de sesión. */
+export interface Worker { id: string; name: string; look: Look; own: boolean }
+export interface WorkerRow extends Worker { email?: string }
+export interface ChatRow { key: string; worker: string; title: string; session?: string }
+
+/** Mensajes de un chat concreto. */
 export type ToView =
   | { t: 'user'; text: string }
   | { t: 'think' }
@@ -41,12 +48,18 @@ export type ToView =
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean }
   | { t: 'mode'; mode: Mode }
-  | { t: 'sessions'; rows: SessionRow[]; current?: string }
-  | { t: 'history'; title: string; mails: Mail[] }
-  | { t: 'config'; sound: boolean; folder: string }
-  | { t: 'demo' };
+  | { t: 'history'; mails: Mail[] };
+/** Mensajes de la oficina entera. */
+export type OfficeMsg =
+  | { t: 'office'; workers: WorkerRow[]; chats: ChatRow[]; active: string }
+  | { t: 'sessions'; rows: SessionRow[] }
+  | { t: 'config'; sound: boolean }
+  | { t: 'demo' }
+  | { t: 'chat'; key: string; m: ToView };
 
 export type ToHost =
-  | { t: 'ready' } | { t: 'send'; text: string } | { t: 'stop' } | { t: 'new' } | { t: 'login' }
-  | { t: 'answer'; id: string; answer: Answer } | { t: 'open'; id: string }
-  | { t: 'file'; path: string } | { t: 'mode'; mode: Mode } | { t: 'sessions' };
+  | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'file'; path: string } | { t: 'open'; id: string }
+  | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
+  | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
+  | { t: 'send'; key: string; text: string } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'answer'; key: string; id: string; answer: Answer };

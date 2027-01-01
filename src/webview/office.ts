@@ -1,4 +1,5 @@
-import type { Anim, ScreenApp } from '../protocol.ts';
+import type { Anim, Look, ScreenApp } from '../protocol.ts';
+import { DEFAULT_LOOK } from '../look.ts';
 import type { Shot } from './director.ts';
 
 // ───────── Lienzo de píxeles ─────────
@@ -15,6 +16,9 @@ const C = {
   skin: '#f2b48c', skinD: '#d68f6a', hair: '#4a2c3a', hairL: '#6b4150', hoodie: '#e0654a', hoodieD: '#b94a38', hoodieL: '#f08a68',
   jeans: '#3f5488', jeansD: '#2f4070', shoe: '#f5efe3', green: '#6fcf7f', red: '#ef5350', yellow: '#ffd35a', blue: '#6ab7ff', plant: '#4f9d5d', plantD: '#37784a',
 };
+
+/** Aclara (k > 0) u oscurece (k < 0) un color. */
+const shade = (hex: string, k: number) => '#' + [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k)).toString(16).padStart(2, '0'); }).join('');
 
 function rect(g: G, x: number, y: number, w: number, h: number, c: string) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
 
@@ -95,7 +99,9 @@ function room(g: G, hour: number) {
   // Cuadro
   face(g, 'R', 0, 106, 40, 13, 17, C.woodD); face(g, 'R', 0, 107, 41, 11, 15, '#f6c48d'); face(g, 'R', 0, 107, 41, 11, 5, C.plant); face(g, 'R', 0, 112, 48, 4, 5, C.hoodie);
   // Pizarra
-  face(g, 'L', 0, 54, 23, 46, 32, C.metalD); face(g, 'L', 0, 56, 25, 42, 28, '#fbfdff'); face(g, 'L', 0, 56, 21, 42, 2, C.metal);
+  face(g, 'L', 0, 64, 23, 38, 32, C.metalD); face(g, 'L', 0, 66, 25, 34, 28, '#fbfdff'); face(g, 'L', 0, 66, 21, 34, 2, C.metal);
+  poly(g, [iso(3, 41), iso(15, 41), iso(15, 59), iso(3, 59)], '#8a5cc0'); poly(g, [iso(5, 43), iso(13, 43), iso(13, 57), iso(5, 57)], '#a983d6');
+  door(g, false);
   // Alfombra
   poly(g, [iso(44, 52), iso(104, 52), iso(104, 104), iso(44, 104)], '#3c7872'); poly(g, [iso(47, 55), iso(101, 55), iso(101, 101), iso(47, 101)], '#f0dfc0');
   poly(g, [iso(49, 57), iso(99, 57), iso(99, 99), iso(49, 99)], '#4b8f88'); poly(g, [iso(62, 68), iso(86, 68), iso(86, 88), iso(62, 88)], '#5fa69e');
@@ -125,6 +131,15 @@ function room(g: G, hour: number) {
   rect(g, px - 1, py - 6, 2, 6, C.plantD);
 }
 
+/** Puerta por la que entran y salen los turnos. */
+function door(g: G, open: boolean) {
+  face(g, 'L', 0, 39, 0, 22, 49, C.woodD);
+  if (!open) { face(g, 'L', 0, 41, 0, 18, 47, C.woodL); face(g, 'L', 0, 44, 25, 12, 17, C.wood); face(g, 'L', 0, 44, 5, 12, 15, C.wood); face(g, 'L', 0, 42, 22, 2, 2, C.yellow); return; }
+  face(g, 'L', 0, 41, 0, 18, 47, '#ffe9b0'); face(g, 'L', 0, 41, 0, 18, 12, '#e3bd78');
+  const hinge = (x: number, z: number) => iso(x, 41, z); // La hoja abierta, vista de canto
+  poly(g, [hinge(0, 47), hinge(13, 47), hinge(13, 0), hinge(0, 0)], C.wood); poly(g, [hinge(3, 42), hinge(10, 42), hinge(10, 25), hinge(3, 25)], C.woodD);
+}
+
 /** Lo que se ve, en miniatura, en el monitor del escritorio. */
 function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
   const s = (a: number, z: number, w: number, h: number, c: string) => face(g, 'R', 12, 66 + a, 24 + z, w, h, c);
@@ -150,18 +165,19 @@ interface Pose {
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
-function person(g: G, fx: number, fy: number, b: Body, p: Pose) {
+function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
+  const skin = k.skin, skinD = shade(skin, -0.18), hair = k.hair, hairL = shade(hair, 0.22), top = k.top, topD = shade(top, -0.2), topL = shade(top, 0.25), pants = k.pants, pantsD = shade(pants, -0.22), bald = k.style === 'bald';
   fx = Math.round(fx); fy = Math.round(fy - (p.lift ?? 0));
   const R = (x: number, y: number, w: number, h: number, c: string) => rect(g, b.flip ? fx - x - w : fx + x, fy + y, w, h, c);
   const bob = Math.round(p.bob ?? 0);
   // Piernas
   const step = b.walk === undefined ? 0 : [0, 2, 0, -2][Math.floor(b.walk / 110) % 4];
-  if (b.sit) { const k = b.back ? 1 : 3; R(-4, -11, 5, 4, C.jeansD); R(1, -11, 5, 4, C.jeans); R(-4 + k, -8, 4, 6, C.jeansD); R(1 + k, -8, 4, 6, C.jeans); R(-4 + k, -3, 5, 3, C.shoe); R(1 + k, -3, 5, 3, C.shoe); }
-  else { R(-5, -12, 5, 10 - Math.max(0, step), C.jeansD); R(0, -12, 5, 10 - Math.max(0, -step), C.jeans); R(-5, -3 - Math.max(0, step), 5, 3, C.shoe); R(0, -3 - Math.max(0, -step), 6, 3, C.shoe); }
+  if (b.sit) { const q = b.back ? 1 : 3; R(-4, -11, 5, 4, pantsD); R(1, -11, 5, 4, pants); R(-4 + q, -8, 4, 6, pantsD); R(1 + q, -8, 4, 6, pants); R(-4 + q, -3, 5, 3, C.shoe); R(1 + q, -3, 5, 3, C.shoe); }
+  else { R(-5, -12, 5, 10 - Math.max(0, step), pantsD); R(0, -12, 5, 10 - Math.max(0, -step), pants); R(-5, -3 - Math.max(0, step), 5, 3, C.shoe); R(0, -3 - Math.max(0, -step), 6, 3, C.shoe); }
   const y = bob;
   const arm = (sx: number, [hx, hy]: Pt, c: string) => {
     const n = 7;
-    for (let i = 0; i <= n; i++) { const k = i / n, ex = sx + (hx - sx) * k, ey = -21 + (hy + 21) * k + Math.sin(k * Math.PI) * 1.5; R(ex - 1.5, ey + y - 1, 4, 4, i === n ? C.skin : c); }
+    for (let i = 0; i <= n; i++) { const k = i / n, ex = sx + (hx - sx) * k, ey = -21 + (hy + 21) * k + Math.sin(k * Math.PI) * 1.5; R(ex - 1.5, ey + y - 1, 4, 4, i === n ? skin : c); }
   };
   const held = () => {
     if (!p.hold) return;
@@ -172,32 +188,58 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose) {
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
     if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
   };
-  if (b.back) { held(); arm(6, p.near, C.hoodie); arm(-6, p.far, C.hoodieD); } else arm(-6, p.far, C.hoodieD);
+  if (b.back) { held(); arm(6, p.near, top); arm(-6, p.far, topD); } else arm(-6, p.far, topD);
   // Sudadera
-  R(-7, -22 + y, 14, 12 - y, C.hoodie); R(-6, -23 + y, 12, 1, C.hoodie); R(-7, -22 + y, 3, 12 - y, C.hoodieD); R(-7, -12, 14, 2, C.hoodieD);
-  if (b.back) { R(-4, -23 + y, 9, 5, C.hoodieD); R(-3, -22 + y, 7, 3, C.hoodieL); } else { R(-2, -14 + y, 8, 3, C.hoodieD); R(0, -22 + y, 1, 4, C.paper); R(4, -22 + y, 1, 4, C.paper); }
+  R(-7, -22 + y, 14, 12 - y, top); R(-6, -23 + y, 12, 1, top); R(-7, -22 + y, 3, 12 - y, topD); R(-7, -12, 14, 2, topD);
+  if (b.back) { R(-4, -23 + y, 9, 5, topD); R(-3, -22 + y, 7, 3, topL); } else { R(-2, -14 + y, 8, 3, topD); R(0, -22 + y, 1, 4, C.paper); R(4, -22 + y, 1, 4, C.paper); }
   // Cabeza
   const h = y - 23;
   R(-7, h - 13, 14, 12, C.ink); R(-6, h - 14, 12, 14, C.ink);
+  const volume = () => {
+    if (k.style === 'curly') { R(-8, h - 15, 16, 7, hair); R(-9, h - 12, 3, 8, hair); R(7, h - 12, 2, 6, hair); R(-5, h - 17, 10, 3, hair); for (const [cx, cy] of [[-6, -14], [-1, -16], [3, -14], [-8, -9]]) R(cx, h + cy, 2, 2, hairL); }
+    if (k.style === 'bun') { R(-4, h - 19, 7, 6, C.ink); R(-3, h - 19, 5, 5, hair); R(-2, h - 18, 2, 1, hairL); }
+  };
+  const accessory = () => {
+    if (k.extra === 'headphones') { R(-7, h - 15, 14, 2, C.dark); R(-5, h - 16, 10, 1, C.darkL); for (const hx of b.back ? [-8, 6] : [-6, 6]) { R(hx, h - 9, 3, 6, C.dark); R(hx, h - 8, 2, 4, '#ef7a5e'); } }
+    if (k.extra === 'cap') { R(-7, h - 15, 14, 6, C.ink); R(-6, h - 16, 12, 6, topD); R(-4, h - 15, 6, 1, topL); if (b.back) R(-2, h - 11, 5, 2, C.ink); else R(0, h - 10, 11, 2, C.ink), R(1, h - 11, 9, 2, top); }
+  };
   if (b.back) {
-    R(-6, h - 13, 12, 12, C.hair); R(-4, h - 12, 6, 2, C.hairL); R(-3, h - 15, 5, 2, C.hair); R(5, h - 6, 2, 4, C.skin); R(-2, h - 2, 5, 2, C.skinD);
+    R(-6, h - 13, 12, 12, bald ? skin : hair); R(5, h - 6, 2, 4, skin); R(-2, h - 2, 5, 2, skinD);
+    if (bald) R(-3, h - 12, 5, 1, shade(skin, 0.3)); else { R(-4, h - 12, 6, 2, hairL); R(-3, h - 15, 5, 2, hair); volume(); }
+    if (k.style === 'long') { R(-6, h - 4, 11, 11, hair); R(-7, h - 9, 2, 13, hair); R(-3, h - 2, 1, 7, hairL); R(1, h - 3, 1, 7, hairL); }
+    accessory();
   } else {
-    R(-6, h - 12, 12, 11, C.skin); R(-6, h - 13, 12, 5, C.hair); R(-6, h - 9, 4, 6, C.hair); R(4, h - 9, 2, 2, C.hair); R(-3, h - 15, 6, 2, C.hair); R(-2, h - 12, 6, 1, C.hairL);
-    R(-4, h - 6, 2, 3, C.skinD);
+    R(-6, h - 12, 12, 11, skin);
+    if (bald) { R(-6, h - 13, 12, 3, skin); R(0, h - 12, 4, 1, shade(skin, 0.35)); }
+    else { R(-6, h - 13, 12, 5, hair); R(-6, h - 9, 4, 6, hair); R(4, h - 9, 2, 2, hair); R(-3, h - 15, 6, 2, hair); R(-2, h - 12, 6, 1, hairL); volume(); }
+    if (k.style === 'long') { R(-7, h - 9, 4, 15, hair); R(6, h - 9, 2, 12, hair); R(-6, h - 5, 1, 9, hairL); }
+    R(-4, h - 6, 2, 3, skinD);
     const ey = h - 6, e = p.eyes ?? 'open';
     for (const ex of [-1, 4]) {
-      if (e === 'open') R(ex, ey, 2, 3, C.ink);
+      if (e === 'open') { R(ex, ey, 2, 3, C.ink); if (parseInt(skin.slice(1, 3), 16) < 0xb0) R(ex, ey, 1, 2, C.paper); }
       else if (e === 'up') { R(ex, ey - 1, 2, 3, C.paper); R(ex, ey - 1, 2, 2, C.ink); }
       else if (e === 'closed') R(ex, ey + 1, 2, 1, C.ink);
       else if (e === 'happy') { R(ex, ey, 2, 1, C.ink); R(ex - 1, ey + 1, 1, 1, C.ink); R(ex + 2, ey + 1, 1, 1, C.ink); }
-      else { R(ex, ey + 1, 2, 2, C.ink); R(ex - (ex < 0 ? 1 : 0), ey - 1, 3, 1, C.hair); }
+      else { R(ex, ey + 1, 2, 2, C.ink); R(ex - (ex < 0 ? 1 : 0), ey - 1, 3, 1, bald ? skinD : hair); }
     }
+    if (k.extra === 'beard') { const c = bald ? '#4a2c3a' : hair; R(-4, h - 4, 10, 4, c); R(-5, h - 6, 2, 4, c); R(0, h - 3, 5, 2, skin); }
     const m = p.mouth ?? 'flat';
-    if (m === 'flat') R(1, h - 2, 3, 1, C.skinD); if (m === 'smile') { R(0, h - 3, 1, 1, C.hoodieD); R(1, h - 2, 3, 1, C.hoodieD); R(4, h - 3, 1, 1, C.hoodieD); }
+    if (m === 'flat') R(1, h - 2, 3, 1, skinD); if (m === 'smile') { R(0, h - 3, 1, 1, C.hoodieD); R(1, h - 2, 3, 1, C.hoodieD); R(4, h - 3, 1, 1, C.hoodieD); }
     if (m === 'open') R(1, h - 3, 3, 2, '#7a2f2f'); if (m === 'sad') { R(1, h - 3, 3, 1, C.hoodieD); R(0, h - 2, 1, 1, C.hoodieD); R(4, h - 2, 1, 1, C.hoodieD); }
-    arm(6, p.near, C.hoodieL); held();
+    if (k.extra === 'glasses') for (const gx of [-2, 3]) { R(gx, h - 7, 4, 1, C.ink); R(gx, h - 3, 4, 1, C.ink); R(gx, h - 7, 1, 5, C.ink); R(gx + 3, h - 7, 1, 5, C.ink); R(gx + 1, h - 6, 2, 3, '#d8f0ff'); if (e === 'closed' || e === 'happy') R(gx + 1, h - 5, 2, 1, C.ink); else R(gx + 2, h - (e === 'up' ? 6 : 5), 1, 2, C.ink); }
+    accessory();
+    arm(6, p.near, topL); held();
   }
+
 }
+/** Retrato para pestañas y fichas. */
+export function portrait(canvas: HTMLCanvasElement, look: Look) {
+  const n = 24, small = document.createElement('canvas'); small.width = small.height = n;
+  person(small.getContext('2d')!, 11, 44, { back: false, flip: false, sit: false }, { near: [8, -12], far: [-7, -12], mouth: 'smile' }, look);
+  canvas.width = canvas.height = n * 4;
+  const g = canvas.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, n * 4, n * 4);
+}
+
 function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolean) {
   if (part === 'base') { const [cx, cy] = iso(x, y); rect(g, cx - 7, cy - 1, 15, 2, C.dark); rect(g, cx - 1, cy - 7, 3, 7, C.darkL); box(g, x - 6, y - 6, 7, 12, 12, 3, '#56608c', '#434c74', '#353d60'); }
   else if (facing) box(g, x - 6, y + 6, 11, 12, 2, 11, '#6b76a8', '#56608c', '#434c74');
@@ -206,7 +248,8 @@ function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolea
 
 // ───────── Animaciones ─────────
 type Spot = 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug';
-const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 82 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 } };
+const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 } };
+const DOOR = { x: 5, y: 50 };
 interface Act {
   at: Spot; back?: boolean; flip?: boolean; app?: ScreenApp;
   /** Pose en el instante t (ms desde que llegó a su sitio). */
@@ -254,7 +297,7 @@ export const ACTS: Record<Anim, Act> = {
   web: { at: 'desk', back: true, app: 'browser', pose: t => ({ near: [12 + wave(t, 700, 1.5), -17], far: [-8, -13] }), fx: (g, t, x, y) => bubble(g, x - 10, y, 'globe', '#3f6fb5') },
   plan: {
     at: 'board', back: true, flip: true, app: 'board', pose: t => ({ near: [13, -27 + wave(t, 300, 3)], far: [-7, -13], hold: 'pen' }),
-    under: (g, t) => { const n = Math.min(4, t / 380); for (let i = 0; i < 4; i++) { if (n <= i) break; const w = Math.min(1, n - i) * (16 + ((i * 7) % 9)), z = 47 - i * 6; face(g, 'L', 0, 92, z - 1, 4, 4, i < 2 ? C.green : C.metal); face(g, 'L', 0, 90 - w, z, w, 2, [C.jeans, C.hoodie, C.jeans, C.plantD][i]); } },
+    under: (g, t) => { const n = Math.min(4, t / 380); for (let i = 0; i < 4; i++) { if (n <= i) break; const w = Math.min(1, n - i) * (16 + ((i * 7) % 9)), z = 47 - i * 6; face(g, 'L', 0, 94, z - 1, 4, 4, i < 2 ? C.green : C.metal); face(g, 'L', 0, 92 - w, z, w, 2, [C.jeans, C.hoodie, C.jeans, C.plantD][i]); } },
   },
   phone: { at: 'desk', app: 'phone', pose: t => ({ near: [8, -29], far: [-9, -17 + wave(t, 800, 3)], hold: 'phone', eyes: blink(t), mouth: Math.floor(t / 170) % 2 ? 'open' : 'flat' }), fx: (g, t, x, y) => { for (let i = 0; i < 3; i++) if (Math.floor(t / 200) % 4 > i) { rect(g, x + 13 + i * 3, y + 11 - i, 1, 5 + i * 2, C.yellow); } } },
   book: { at: 'desk', app: 'book', pose: t => ({ near: [7, -14], far: [-3, -14], hold: 'book', eyes: t % 1400 < 1200 ? 'closed' : 'open' }) },
@@ -283,14 +326,28 @@ export class Office {
   private shot?: Shot;
   private arrived = 0;
   private last = 0;
+  private entered = -1e9;
   private hour = -1;
   private walking = false;
   private still: boolean;
+  private who = '';
+  private look: Look = DEFAULT_LOOK;
+  private shift?: { who: string; look: Look; gone?: number };
+
 
   constructor(canvas: HTMLCanvasElement, still = false) {
     this.canvas = canvas; this.still = still;
     for (const c of [this.back, this.buf]) { c.width = W; c.height = H; }
   }
+
+  /** Pone a alguien en turno. Si ya había otra persona, sale ella y entra la nueva. */
+  onDuty(who: string, look: Look) {
+    if (who === this.who) { this.look = look; this.shift = undefined; }
+    else if (!this.who || this.still) { this.who = who; this.look = look; }
+    else if (this.shift?.gone) { this.shift.who = who; this.shift.look = look; }
+    else this.shift = { who, look };
+  }
+  get changing() { return !!this.shift; }
 
   draw(shot: Shot, now: number) {
     const dt = Math.min(100, now - this.last); this.last = now;
@@ -301,27 +358,34 @@ export class Office {
     const hour = new Date().getHours();
     if (hour !== this.hour) { room(this.back.getContext('2d')!, hour); this.hour = hour; }
     // Caminar hasta el sitio de la animación
-    const goal = SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
+    const goal = this.shift ? DOOR : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
     this.walking = far > 0.5 && far > step;
     if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
+    if (this.shift && !this.walking) {
+      this.shift.gone ??= now;
+      if (now - this.shift.gone > 420) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; this.entered = now; this.arrived = now; }
+    }
+    const empty = !!this.shift?.gone, leaving = !!this.shift;
 
     const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
     g.drawImage(this.back, 0, 0);
     monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
-    if (!this.walking) a.under?.(g, t);
-    const sit = a.at === 'desk' && !this.walking, desk = SPOTS.desk;
+    if (leaving || now - this.entered < 500) door(g, true);
+    if (!this.walking && !leaving) a.under?.(g, t);
+    const sit = a.at === 'desk' && !this.walking && !leaving, desk = SPOTS.desk;
     const [fx, fy] = iso(this.pos.x, this.pos.y);
     const behind = this.pos.x + this.pos.y < desk.x + desk.y;
     const seat = () => { chair(g, desk.x, desk.y, 'base', true); if (!sit) chair(g, desk.x, desk.y, 'back', true); };
     if (!sit && !behind) seat();
     if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back) chair(g, desk.x, desk.y, 'back', false); }
-    else { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
+    else if (!empty) { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
     const pose = a.pose(t);
-    if (this.walking) person(g, fx, fy, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] });
-    else person(g, fx, fy, { back: !!a.back, flip: !!a.flip, sit }, pose);
+    if (empty) { /* entre un turno y otro */ }
+    else if (this.walking) person(g, fx, fy, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] }, this.look);
+    else person(g, fx, fy, { back: !!a.back, flip: !!a.flip, sit }, pose, this.look);
     if (sit && a.back) chair(g, desk.x, desk.y, 'back', true);
     if (!sit && behind) seat();
-    if (!this.walking) a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0));
+    if (!this.walking && !leaving) a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0));
     this.present();
   }
 

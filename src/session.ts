@@ -6,6 +6,8 @@ export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
   claudePath: () => string | undefined;
   cwd: string;
+  /** Entorno del proceso: decide con qué cuenta trabaja. */
+  env?: () => NodeJS.ProcessEnv;
   emit: (m: ToView) => void;
   exists: (p: string) => boolean;
   currentAccount: () => string | undefined;
@@ -39,10 +41,12 @@ export class Session {
   mode: Mode = 'default';
   private live?: Live;
   private tools = new Map<string, { tool: string; input: any; denied?: boolean }>();
-  private asks = new Map<string, (a: Answer) => void>();
+  private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
   private lastSent = '';
   private allowSwitch = false;
   private approved?: string;
+  /** El chat acaba de pasar a otra persona y aún no se ha confirmado. */
+  handedOver = false;
   private epoch = 0;
   private seq = 0;
   private d: SessionDeps;
@@ -59,11 +63,13 @@ export class Session {
     if (this.id) {
       const [now, before] = [this.d.currentAccount(), await this.d.sessionAccount(this.id)];
       if (epoch !== this.epoch) return;
-      if (now && before && now !== before && this.approved !== now) {
-        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta actual.', epoch))) return;
+      // Tras un cambio de turno se pregunta también si alguna de las dos cuentas es desconocida.
+      if (now && before ? now !== before && this.approved !== now : this.handedOver) {
+        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta de quien está ahora en turno.', epoch))) return;
         this.approved = now; this.allowSwitch = true;
         this.shutdown();
       }
+      this.handedOver = false;
     }
     if (!this.live && !this.start()) return;
     this.d.emit({ t: 'think' });
@@ -84,7 +90,7 @@ export class Session {
       this.d.emit({ t: 'done', status: 'error', text: 'No encuentro Claude Code en este equipo. Instálalo, o indica su ruta en el ajuste `pixelOffice.claudePath`.' });
       return false;
     }
-    const env: NodeJS.ProcessEnv = { ...process.env };
+    const env: NodeJS.ProcessEnv = { ...(this.d.env?.() ?? process.env) };
     delete env.ELECTRON_RUN_AS_NODE; // El editor la define; rompería apps Electron lanzadas por Claude.
     const live = { inbox: new Inbox(), stderr: '', lastText: '', stopped: false, busy: false } as unknown as Live;
     live.q = this.d.query({
@@ -212,14 +218,26 @@ export class Session {
         this.d.emit({ t: 'unask', id }); resolve(a);
       };
       const cancel = () => finish({ allow: false });
-      this.asks.set(id, finish);
+      const ask = make(id);
+      this.asks.set(id, { ask, finish });
       if (signal?.aborted) return cancel();
       signal?.addEventListener('abort', cancel);
-      this.d.emit({ t: 'ask', ask: make(id) });
+      this.d.emit({ t: 'ask', ask });
     });
   }
-  answer(id: string, a: Answer) { this.asks.get(id)?.(a); }
-  private clearAsks() { for (const f of [...this.asks.values()]) f({ allow: false }); }
+  answer(id: string, a: Answer) { this.asks.get(id)?.finish(a); }
+  private clearAsks() { for (const a of [...this.asks.values()]) a.finish({ allow: false }); }
+
+  get busy() { return !!this.live?.busy; }
+  get waiting() { return this.asks.size > 0; }
+  /** Repite lo que está en curso, por si el panel se volvió a crear. */
+  replay() {
+    this.d.emit({ t: 'mode', mode: this.mode });
+    if (this.busy) this.d.emit({ t: 'think' });
+    for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
+  }
+  /** Otra persona toma este chat: se conserva la conversación, pero con su cuenta. */
+  handOver() { const id = this.id; this.reset(id); this.handedOver = !!id; }
 
   async stop() {
     const live = this.live;
@@ -243,7 +261,7 @@ export class Session {
     this.epoch++;
     this.shutdown();
     this.clearAsks();
-    this.id = id; this.allowSwitch = false; this.approved = undefined;
+    this.id = id; this.allowSwitch = false; this.approved = undefined; this.handedOver = false;
   }
 
   private shutdown() {

@@ -27,11 +27,9 @@ nav { flex: none; display: flex; gap: 2px; padding: 0 6px; border-bottom: 1px so
 nav button { background: none; color: var(--dim); border-radius: 0; padding: 7px 8px; border-bottom: 2px solid transparent; }
 nav button:hover { background: none; color: var(--vscode-foreground); }
 nav button[aria-selected=true] { color: var(--vscode-foreground); border-color: var(--accent); }
-nav .plain { margin-left: auto; }
-#unread { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; background: #c24a32; color: #fff; font-size: 11px; text-align: center; }
 
 main { flex: 1; min-height: 0; overflow-y: auto; }
-#log { list-style: none; margin: 0; padding: 6px 10px; }
+#log ol { list-style: none; margin: 0; padding: 6px 10px; }
 #log li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 0 6px; padding: 3px 0; overflow-wrap: anywhere; }
 #log li::before { content: attr(data-i); color: var(--dim); text-align: center; }
 #log li.ok::before { color: var(--ok); } #log li.bad::before { color: var(--bad); }
@@ -71,3 +69,27 @@ input[type=text], textarea, select { padding: 5px 7px; background: var(--vscode-
 #composer { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
 #composer textarea { display: block; width: 100%; max-height: 180px; resize: none; }
 .bar { display: flex; gap: 6px; margin-top: 6px; } .bar select { min-width: 0; margin-right: auto; padding: 3px 4px; }
+
+#desk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tabs { flex: none; display: flex; background: var(--vscode-editorGroupHeader-tabsBackground, #0002); border-bottom: 1px solid var(--line); }
+#chats { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.tabs button { background: none; color: inherit; border-radius: 0; } .tabs button:hover { background: var(--vscode-list-hoverBackground); }
+.chat { display: flex; align-items: center; flex: 0 1 auto; min-width: 104px; max-width: 170px; border-right: 1px solid var(--line); border-top: 2px solid transparent; color: var(--dim); }
+.chat.on { background: var(--vscode-sideBar-background); border-top-color: var(--accent); color: var(--vscode-foreground); }
+.chat .go { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; padding: 4px 2px 4px 6px; } .chat .go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat canvas { flex: none; width: 22px; height: 22px; image-rendering: pixelated; }
+.chat .x { padding: 2px 6px; color: var(--dim); } .chat .x:hover { color: var(--vscode-foreground); }
+.chat i { flex: none; width: 8px; height: 8px; background: transparent; } .chat.s-busy i { background: #6ab7ff; animation: pulse 1s steps(2) infinite; } .chat.s-mail i { background: #6fcf7f; } .chat.s-ask i { background: #ffb13b; animation: pulse .6s steps(2) infinite; }
+@keyframes pulse { 50% { opacity: .25; } } @media (prefers-reduced-motion: reduce) { .chat i { animation: none !important; } }
+#new { flex: none; padding: 0 11px; font-size: 16px; }
+
+#duty { position: absolute; top: 7px; left: 8px; display: flex; align-items: center; gap: 6px; max-width: 48%; padding: 2px 9px 2px 4px; background: #fff8e7; color: #3a3350; border: 2px solid #3a3350; border-radius: 0; text-align: left; line-height: 1.15; }
+#duty:hover { background: #ffe9b0; } #duty canvas { width: 26px; height: 26px; max-width: none; flex: none; } #duty span { min-width: 0; } #duty small { display: block; font-size: 10px; } #duty b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#staff { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
+#staff h2 { margin: 0 0 8px; font-size: 1.05em; } #staff p { margin: 6px 0; color: var(--dim); }
+.person { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); } .person.on { background: var(--vscode-list-inactiveSelectionBackground); }
+.person .take { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; padding: 6px; background: none; color: inherit; text-align: left; } .person .take:hover { background: var(--vscode-list-hoverBackground); }
+.person canvas, .face { width: 40px; height: 40px; flex: none; image-rendering: pixelated; } .person span { min-width: 0; } .person b, .person small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .person small { color: var(--dim); }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.field { margin: 0 0 11px; padding: 0; border: 0; } .field legend, .field > label { display: block; margin-bottom: 4px; padding: 0; color: var(--dim); } .field input[type=text] { width: 100%; }
+.opts { display: flex; flex-wrap: wrap; gap: 5px; } .opts button { padding: 3px 9px; } .opts .swatch { width: 26px; height: 24px; padding: 0; border: 1px solid #0006; } .opts button[aria-pressed=true] { outline: 2px solid var(--vscode-focusBorder, #4af); outline-offset: 1px; }

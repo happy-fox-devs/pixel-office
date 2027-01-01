@@ -11,12 +11,20 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
    Puedes arrastrar la vista a otro lado o ensancharla.
 
 ## Usar
+- **Chats en pestañas:** `+` abre otro y trabajan en paralelo. El cuadrito indica si trabaja (azul), si te necesita (naranja) o si hay respuesta sin leer (verde). `Alt+1`…`Alt+9` cambia de chat.
+- **Turnos:** el letrero «En turno» abre la lista de personas. Cada una tiene nombre, aspecto y cuenta de Claude; elegir otra hace el cambio de turno. Si el chat está trabajando, la otra persona empieza uno nuevo.
+- **Contratar:** crea un personaje con otra cuenta (se abre una terminal para iniciar sesión) o con la misma.
 - **Bitácora:** cada acción y su resultado. Los archivos se abren con un clic.
 - **Bandeja:** las respuestas completas y los chats anteriores de la carpeta; ábrelos para continuarlos.
 - **Permisos:** «Pregúntame antes», «Ediciones sin preguntar» o «Solo planear». Tus reglas de Claude Code también se aplican.
-- **Otra cuenta:** si un chat empezó con otra cuenta, pregunta antes de enviar el historial con la actual.
-- **Comandos:** «Pixel Office: Ver todas las animaciones», «Conversación nueva», «Detener».
+- **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
+- **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
 - **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`.
+
+## Cuentas
+Cada cuenta adicional vive en su propia carpeta (`CLAUDE_CONFIG_DIR`). Comparte con la principal el historial, la memoria de los proyectos,
+las skills, los agentes, los comandos y `CLAUDE.md`. No comparte `settings.json` (reglas de permisos, hooks), plugins ni servidores MCP.
+Dos chats en la misma carpeta pueden editar los mismos archivos: repárteles tareas distintas.
 
 ## Añadir una animación
 Cuando una acción no tiene animación, la bitácora muestra **sin animación: X**. Para añadirla (o pedírsela a Claude en esta carpeta):

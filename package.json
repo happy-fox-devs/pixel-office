@@ -2,7 +2,7 @@
   "name": "pixel-office",
   "displayName": "Pixel Office (para Claude Code)",
   "description": "Trabaja con Claude Code a través de un personaje en una oficina isométrica de pixel art.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "private": true,
   "license": "UNLICENSED",
@@ -49,7 +49,7 @@
       },
       {
         "command": "pixelOffice.new",
-        "title": "Conversación nueva",
+        "title": "Chat nuevo",
         "category": "Pixel Office"
       },
       {

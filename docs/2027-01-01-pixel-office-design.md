@@ -34,3 +34,13 @@ historial con otra cuenta sin preguntar.
 ## Plan
 1. Lógica pura + pruebas (`actions`, `director`, `locate`). 2. `session` + pruebas con un SDK falso.
 3. Escena. 4. Interfaz. 5. Integración y empaquetado `.vsix`. 6. Prueba real y capturas.
+
+# v0.2: turnos y varios chats
+Petición: cambiar fácil de sesión; nombre por cuenta y aspecto por personaje; **la misma oficina**, y cada
+cambio de cuenta es un **cambio de turno**.
+- **Personaje = cuenta.** `main` usa el inicio de sesión del equipo; los demás pueden tener cuenta propia en su
+  carpeta (`CLAUDE_CONFIG_DIR`, método oficial). El historial se comparte con un enlace, para poder pasar un chat de turno.
+- **Chats en pestañas**, en paralelo. Cada uno recuerda quién lo atiende; al cambiar a uno de otra persona hay cambio de turno.
+- **Pasar un chat a otra cuenta pregunta siempre** antes de enviar el historial, aunque no se conozca alguna de las cuentas.
+- Si el chat está trabajando, elegir a otra persona abre un chat nuevo en vez de interrumpirlo.
+- Descartado: una oficina por personaje (el usuario pidió una sola).

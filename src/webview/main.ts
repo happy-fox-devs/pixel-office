@@ -1,7 +1,8 @@
 import MarkdownIt from 'markdown-it';
-import type { Ask, Answer, Anim, Mail, Screen, ToHost, ToView } from '../protocol.ts';
+import type { Ask, Answer, Anim, ChatRow, Look, Mail, Mode, OfficeMsg, Screen, ToHost, ToView, WorkerRow } from '../protocol.ts';
+import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { Director, type Shot } from './director.ts';
-import { ACTS, Office } from './office.ts';
+import { ACTS, Office, portrait } from './office.ts';
 
 declare function acquireVsCodeApi(): { postMessage(m: ToHost): void };
 const api = acquireVsCodeApi();
@@ -13,7 +14,6 @@ const button = (text: string, cls: string, run: () => void) => { const b = el('b
 const md = new MarkdownIt({ html: false, linkify: true }).disable('image');
 
 // ───────── Escena ─────────
-const director = new Director();
 const office = new Office($<HTMLCanvasElement>('office'), matchMedia('(prefers-reduced-motion: reduce)').matches);
 const CAPTION: Record<Anim, string> = {
   idle: '', mail: '¡Correo nuevo!', readmail: 'Leyendo tu correo', think: 'Pensando', search: 'Revisando el archivo', edit: 'Editando', create: 'Creando un archivo', terminal: 'En la terminal',
@@ -27,7 +27,6 @@ function code(lines: Screen['lines'], box: HTMLElement) {
 }
 function present(s: Shot) {
   shown = s;
-  $('caption').textContent = s.label ?? CAPTION[s.anim];
   const on = !!s.screen?.lines.length;
   if (on) { $('mtitle').textContent = s.screen!.title; code(s.screen!.lines, $('mbody')); $('mbody').className = 'code'; }
   // El monitor conserva lo último que mostró mientras piensa, para que el panel no salte.
@@ -37,16 +36,21 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   if (now - lastFrame < 62) return; // ~15 fps: aire retro y poca CPU
   lastFrame = now;
-  let shot: Shot;
-  if (demo) {
+  // Los demás chats también avanzan, para estar al día cuando vuelvas a ellos.
+  for (const c of chats.values()) if (c !== here) c.director.tick(now);
+  let shot: Shot = here?.director.tick(now) ?? IDLE;
+  if (editing) shot = IDLE;
+  else if (demo) {
     const i = Math.floor((now - demo.since) / 2600);
-    if (i >= demo.list.length) { demo = undefined; shot = director.tick(now); }
-    else shot = shown?.anim === demo.list[i] ? shown : { anim: demo.list[i], label: `${i + 1}/${demo.list.length} · ${CAPTION[demo.list[i]] || 'Esperando'}` };
-  } else shot = director.tick(now);
+    if (i >= demo.list.length) demo = undefined;
+    else shot = shown?.anim === demo.list[i] && shown.label?.startsWith(`${i + 1}/`) ? shown : { anim: demo.list[i], label: `${i + 1}/${demo.list.length} · ${CAPTION[demo.list[i]] || 'Esperando'}` };
+  }
   if (shot !== shown) present(shot);
+  const caption = office.changing ? 'Cambio de turno' : shot.label ?? CAPTION[shot.anim];
+  if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
 }
-requestAnimationFrame(frame);
+const IDLE: Shot = { anim: 'idle' };
 
 // ───────── Sonido ─────────
 let sound = true, audio: AudioContext | undefined;
@@ -58,42 +62,165 @@ function chime(...notes: number[]) {
   } catch { /* sin audio disponible */ }
 }
 
-// ───────── Bitácora ─────────
-const log = $('log'), main = document.querySelector('main')!;
-const rows = new Map<string, HTMLLIElement>();
-function entry(icon: string, cls: string, content: string | HTMLElement): HTMLLIElement {
-  log.querySelector('.empty')?.remove();
-  const li = el('li', cls); li.dataset.i = icon;
-  const d = el('div'); d.append(content); li.append(d);
-  const stick = main.scrollHeight - main.scrollTop - main.clientHeight < 40;
-  log.append(li);
-  while (log.childElementCount > 500) log.firstElementChild!.remove();
-  if (stick && !log.hidden) main.scrollTop = main.scrollHeight;
-  return li;
-}
-function emptyLog() { rows.clear(); log.replaceChildren(el('li', 'empty', 'Tu oficina está lista. Escribe un correo y mira cómo se trabaja en él.')); }
+// ───────── Chats ─────────
+const main = document.querySelector('main')!;
+const post = (m: ToHost) => api.postMessage(m);
+/** Todo lo que pertenece a un chat; solo uno está a la vista. */
+class Chat {
+  director = new Director();
+  log = el('ol'); mailBox = el('div'); askBox = el('div');
+  rows = new Map<string, HTMLLIElement>(); asks = new Map<string, HTMLElement>();
+  mails: Mail[] = []; busy = false; unread = false; tab: 'log' | 'mail' = 'log'; draft = ''; mode: Mode = 'default';
+  row: ChatRow;
+  constructor(row: ChatRow) { this.row = row; this.clear(); this.renderMails(); }
+  clear() { this.rows.clear(); this.log.replaceChildren(el('li', 'empty', 'La oficina está lista. Escribe un correo y mira cómo se trabaja en él.')); }
 
-// ───────── Bandeja ─────────
-let mails: Mail[] = [], unread = 0;
-function show(tab: 'log' | 'mail') {
-  for (const t of ['log', 'mail']) { $(t).hidden = t !== tab; $(`tab-${t}`).setAttribute('aria-selected', String(t === tab)); }
-  if (tab === 'mail') { unread = 0; main.scrollTop = 0; } else main.scrollTop = main.scrollHeight;
-  $('unread').hidden = !unread; $('unread').textContent = String(unread);
+  entry(icon: string, cls: string, content: string | HTMLElement): HTMLLIElement {
+    this.log.querySelector('.empty')?.remove();
+    const li = el('li', cls); li.dataset.i = icon;
+    const d = el('div'); d.append(content); li.append(d);
+    const live = this === here && this.tab === 'log', stick = main.scrollHeight - main.scrollTop - main.clientHeight < 40;
+    this.log.append(li);
+    while (this.log.childElementCount > 500) this.log.firstElementChild!.remove();
+    if (live && stick) main.scrollTop = main.scrollHeight;
+    return li;
+  }
+  renderMails() {
+    const box = this.mailBox;
+    box.replaceChildren();
+    if (!this.mails.length) box.append(el('div', 'empty', 'Aquí llegarán las respuestas.'));
+    [...this.mails].reverse().forEach((m, i) => {
+      const d = el('details', m.from), s = el('summary'), body = el('div', 'letter');
+      s.append(el('b', '', m.from === 'me' ? 'Tú' : 'Respuesta'), m.text.replace(/[#*`>_]/g, '').slice(0, 120));
+      d.append(s, body);
+      const fill = () => { if (!body.childNodes.length) body.innerHTML = md.render(m.text); };
+      d.ontoggle = () => d.open && fill();
+      if (i === 0) { d.open = true; fill(); }
+      box.append(d);
+    });
+  }
+  show(tab: 'log' | 'mail') { this.tab = tab; if (this === here) paint(); }
 }
-function renderMails() {
-  const box = $('mails');
-  box.replaceChildren();
-  if (!mails.length) box.append(el('div', 'empty', 'Aquí llegarán las respuestas.'));
-  [...mails].reverse().forEach((m, i) => {
-    const d = el('details', m.from), s = el('summary'), body = el('div', 'letter');
-    s.append(el('b', '', m.from === 'me' ? 'Tú' : 'Claude'), m.text.replace(/[#*`>_]/g, '').slice(0, 120));
-    d.append(s, body);
-    const fill = () => { if (!body.childNodes.length) body.innerHTML = md.render(m.text); };
-    d.ontoggle = () => d.open && fill();
-    if (i === 0) { d.open = true; fill(); }
-    box.append(d);
-  });
+const chats = new Map<string, Chat>();
+let here: Chat | undefined, workers: WorkerRow[] = [];
+const workerOf = (c?: Chat) => workers.find(w => w.id === c?.row.worker) ?? workers[0];
+
+/** Coloca en pantalla la pestaña activa del chat actual. */
+function paint() {
+  if (!here) return;
+  for (const t of ['log', 'mail'] as const) { $(t).hidden = t !== here.tab; $(`tab-${t}`).setAttribute('aria-selected', String(t === here.tab)); }
+  if (here.tab === 'mail') here.unread = false;
+  main.scrollTop = here.tab === 'mail' ? 0 : main.scrollHeight;
+  $('stop').hidden = !here.busy;
+  $<HTMLSelectElement>('mode').value = here.mode;
+  strip();
 }
+function enter(c: Chat) {
+  if (here === c) return;
+  if (here) here.draft = text.value;
+  here = c; demo = undefined;
+  $('log').replaceChildren(c.log); $('mails').replaceChildren(c.mailBox); $('asks').replaceChildren(c.askBox);
+  text.value = c.draft; grow();
+  $('monitor').hidden = true; shown = undefined;
+  paint();
+}
+const faces = new Map<string, HTMLCanvasElement>();
+/** Retrato de alguien; se dibuja una vez por aspecto. */
+function face(look: Look) {
+  const k = JSON.stringify(look), c = el('canvas');
+  if (!faces.has(k)) { const f = el('canvas'); portrait(f, look); faces.set(k, f); }
+  const f = faces.get(k)!; c.width = f.width; c.height = f.height; c.getContext('2d')!.drawImage(f, 0, 0); c.setAttribute('aria-hidden', 'true');
+  return c;
+}
+function strip() {
+  const focus = (document.activeElement as HTMLElement | null)?.dataset?.chat;
+  $('chats').replaceChildren(...[...chats.values()].map((c, i) => {
+    const w = workerOf(c), state = c.asks.size ? 'ask' : c.busy ? 'busy' : c.unread ? 'mail' : '', title = c.row.title || 'Chat nuevo';
+    const d = el('div', `chat ${state && `s-${state}`}${c === here ? ' on' : ''}`), go = button('', 'go', () => post({ t: 'focus', key: c.row.key }));
+    go.setAttribute('role', 'tab'); go.setAttribute('aria-selected', String(c === here)); go.dataset.chat = c.row.key;
+    go.title = `${title} · ${w.name}${{ ask: ' · necesita tu respuesta', busy: ' · trabajando', mail: ' · respuesta sin leer', '': '' }[state]}${i < 9 ? ` (Alt+${i + 1})` : ''}`;
+    go.setAttribute('aria-label', go.title);
+    go.append(face(w.look), el('span', '', title), el('i'));
+    const x = button('×', 'x', () => post({ t: 'closechat', key: c.row.key })); x.title = 'Cerrar (queda en chats anteriores)'; x.setAttribute('aria-label', `Cerrar ${title}`);
+    d.append(go, x);
+    return d;
+  }));
+  if (focus) document.querySelector<HTMLElement>(`[data-chat="${focus}"]`)?.focus();
+  $('chats').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+// ───────── Turnos ─────────
+let editing = false;
+function staff(open: boolean) {
+  editing = false; $('staff').hidden = !open; $('desk').hidden = open; $('duty').setAttribute('aria-expanded', String(open));
+  duty();
+  if (!open) return;
+  post({ t: 'refresh' });
+  roster();
+}
+function duty() {
+  const w = workerOf(here);
+  if (!w || editing) return;
+  office.onDuty(w.id, w.look);
+  $('dutyname').textContent = w.name; portrait($<HTMLCanvasElement>('dutyface'), w.look);
+}
+function roster() {
+  const box = $('staff'), now = workerOf(here);
+  box.replaceChildren(el('h2', '', '¿Quién toma el turno?'), el('p', '', here?.busy ? 'Este chat está trabajando: quien elijas empezará uno nuevo.' : 'Quien elijas atenderá este chat con su cuenta.'));
+  for (const w of workers) {
+    const row = el('div', `person${w === now ? ' on' : ''}`), take = button('', 'take', () => { if (here && w !== now) post({ t: 'shift', key: here.row.key, worker: w.id }); staff(false); });
+    const info = el('span'); info.append(el('b', '', w.name + (w === now ? ' · en turno' : '')), el('small', '', w.email ?? (w.own ? 'Sin iniciar sesión' : 'Cuenta de este equipo')));
+    take.append(face(w.look), info); row.append(take);
+    if (!w.email) row.append(button('Iniciar sesión', 'alt', () => post({ t: 'login', worker: w.id })));
+    row.append(button('Editar', 'alt', () => edit(w)));
+    box.append(row);
+  }
+  const btns = el('div', 'btns'); btns.append(button('+ Contratar a alguien', '', () => edit()), button('Volver', 'alt', () => staff(false)));
+  box.append(btns);
+}
+function edit(w?: WorkerRow) {
+  editing = true;
+  const box = $('staff'), look: Look = { ...(w?.look ?? randomLook()) };
+  const face = el('canvas', 'face'), name = el('input'); name.type = 'text'; name.maxLength = 24; name.id = 'wname'; name.value = w?.name ?? ''; name.placeholder = 'Por ejemplo: Trabajo, Personal, Ana…';
+  let own = true;
+  const fields = el('div');
+  const preview = () => { portrait(face, look); office.onDuty(workerOf(here).id, look); };
+  const group = (title: string, buttons: HTMLButtonElement[]) => { const f = el('fieldset', 'field'), o = el('div', 'opts'); f.append(el('legend', '', title)); o.append(...buttons); f.append(o); return f; };
+  const choice = <K extends keyof Look>(title: string, key: K, list: [Look[K], string][], colors = false) => group(title, list.map(([v, label], i) => {
+    const b = button(colors ? '' : label, colors ? 'swatch' : 'alt', () => { look[key] = v; draw(); });
+    if (colors) { b.style.background = String(v); b.setAttribute('aria-label', `${title} ${i + 1}`); }
+    b.setAttribute('aria-pressed', String(look[key] === v)); b.dataset.k = `${key}${i}`;
+    return b;
+  }));
+  const colors = (a: string[]) => a.map(c => [c, c] as [string, string]);
+  const draw = () => {
+    const at = (document.activeElement as HTMLElement | null)?.dataset?.k;
+    fields.replaceChildren(
+      choice('Piel', 'skin', colors(SKINS), true), choice('Peinado', 'style', STYLES), choice('Color de pelo', 'hair', colors(HAIRS), true),
+      choice('Sudadera', 'top', colors(TOPS), true), choice('Pantalón', 'pants', colors(PANTS), true), choice('Accesorio', 'extra', EXTRAS),
+      ...(w ? [] : [group('Cuenta de Claude', ([[true, 'Otra cuenta'], [false, 'La de este equipo']] as [boolean, string][]).map(([v, l], i) => { const b = button(l, 'alt', () => { own = v; draw(); }); b.setAttribute('aria-pressed', String(own === v)); b.dataset.k = `own${i}`; return b; })),
+        el('p', '', own ? 'Al guardar se abrirá una terminal para iniciar sesión con esa cuenta. Tus chats se comparten entre turnos; siempre se pregunta antes de pasar uno a otra cuenta.' : 'Usará el mismo inicio de sesión, solo cambia el personaje.')]),
+    );
+    if (at) fields.querySelector<HTMLElement>(`[data-k="${at}"]`)?.focus();
+    preview();
+  };
+  const form = el('form'), head = el('fieldset', 'field'), label = el('label', '', 'Nombre'); label.htmlFor = 'wname'; head.append(label, name);
+  const save = el('button', '', w ? 'Guardar' : 'Contratar'); save.type = 'submit';
+  const btns = el('div', 'btns');
+  btns.append(save, button('Al azar', 'alt', () => { Object.assign(look, randomLook()); draw(); }), button('Cancelar', 'alt', () => { editing = false; duty(); roster(); }));
+  if (w && w.id !== 'main') btns.append(button('Despedir', 'alt', () => { post({ t: 'removeWorker', id: w.id }); editing = false; duty(); roster(); }));
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!name.value.trim()) { name.focus(); return; }
+    post({ t: 'saveWorker', key: here!.row.key, worker: { id: w?.id ?? '', name: name.value.trim(), look, own } });
+    // Al contratar, la escena vuelve a quien estaba para que se vea el relevo.
+    editing = false; duty(); staff(false);
+  };
+  form.append(face, head, fields, btns);
+  box.replaceChildren(el('h2', '', w ? `Editar a ${w.name}` : 'Contratar a alguien'), form); box.scrollTop = 0;
+  draw(); name.focus();
+}
+
 document.addEventListener('click', e => {
   const a = (e.target as HTMLElement).closest?.('.letter a');
   const href = a?.getAttribute('href') ?? '';
@@ -105,10 +232,10 @@ document.addEventListener('click', e => {
 const ago = (w: number) => { const m = Math.round((Date.now() - w) / 60000); return m < 1 ? 'ahora' : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
 
 // ───────── Preguntas ─────────
-const asks = new Map<string, HTMLElement>();
-function askCard(a: Ask) {
+function askCard(c: Chat, a: Ask) {
+  c.asks.get(a.id)?.remove();
   const card = el('div', 'ask'), btns = el('div', 'btns');
-  const reply = (answer: Answer) => api.postMessage({ t: 'answer', id: a.id, answer });
+  const reply = (answer: Answer) => post({ t: 'answer', key: c.row.key, id: a.id, answer });
   const note = el('input'); note.type = 'text'; note.placeholder = 'Opcional: dile qué hacer en su lugar'; note.setAttribute('aria-label', note.placeholder);
   const no = (t: string) => button(t, 'alt', () => reply({ allow: false, feedback: note.value.trim() || undefined }));
   if (a.kind === 'permission') {
@@ -124,7 +251,7 @@ function askCard(a: Ask) {
     card.append(el('h3', '', 'Este es mi plan'), body, note, btns);
   } else if (a.kind === 'account') {
     btns.append(button('Continuar con la cuenta actual', '', () => reply({ allow: true })), button('No enviar', 'alt', () => reply({ allow: false })));
-    card.append(el('h3', '', '¿Continúo este chat con otra cuenta?'), el('p', '', a.detail), btns);
+    card.append(el('h3', '', `¿${workerOf(c).name} continúa este chat con su cuenta?`), el('p', '', a.detail), btns);
   } else {
     const form = el('form');
     const read = a.questions.map((q, n) => {
@@ -138,76 +265,102 @@ function askCard(a: Ask) {
     form.onsubmit = e => { e.preventDefault(); const r = read.map(f => f()); const miss = r.findIndex(x => !x); if (miss >= 0) return void form.querySelectorAll('fieldset')[miss].querySelector('input')!.focus(); reply({ allow: true, answers: Object.fromEntries(a.questions.map((q, i) => [q.question, r[i]])) }); };
     btns.append(go, button('No responder', 'alt', () => reply({ allow: false }))); form.append(btns); card.append(form);
   }
-  asks.set(a.id, card); $('asks').append(card);
+  c.asks.set(a.id, card); c.askBox.append(card);
 }
 
 // ───────── Mensajes de la extensión ─────────
-function setBusy(b: boolean) { $('stop').hidden = !b; }
 const mailScreen = (text: string, title: string): Screen => ({ app: 'mail', title, lines: text.split('\n').slice(0, 5).map(t => ({ k: ' ', t })) });
 const firstLine = (s: string) => s.split('\n').find(x => x.trim())?.replace(/[#*`]/g, '').trim().slice(0, 160) ?? '';
 
-function on(m: ToView) {
-  if (m.t !== 'sessions' && m.t !== 'config' && m.t !== 'mode' && m.t !== 'demo') demo = undefined;
+function on(c: Chat, m: ToView) {
+  if (c === here && m.t !== 'mode' && m.t !== 'history') demo = undefined;
   switch (m.t) {
-    case 'config': sound = m.sound; break;
-    case 'mode': $<HTMLSelectElement>('mode').value = m.mode; break;
+    case 'mode': c.mode = m.mode; break;
     case 'user':
-      setBusy(true); show('log'); entry('✉', 'me', m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text);
-      mails.push({ from: 'me', text: m.text }); renderMails(); chime(880, 1175);
-      director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo') }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
+      c.busy = true; c.show('log'); c.entry('✉', 'me', m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text);
+      c.mails.push({ from: 'me', text: m.text }); c.renderMails(); chime(880, 1175);
+      c.director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo') }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
       break;
-    case 'think': setBusy(true); director.push({ anim: 'think' }); break;
-    case 'wait': entry('☕', 'note', m.label); director.push({ anim: 'coffee', label: m.label }); break;
-    case 'note': entry('“', 'note', m.text); break;
+    case 'think': c.busy = true; c.director.push({ anim: 'think' }); break;
+    case 'wait': c.entry('☕', 'note', m.label); c.director.push({ anim: 'coffee', label: m.label }); break;
+    case 'note': c.entry('“', 'note', m.text); break;
     case 'action': {
       const a = m.action, d = el('div');
       d.append(a.path ? button(a.label, 'link', () => api.postMessage({ t: 'file', path: a.path! })) : a.label);
       if (a.missing) { const s = el('span', 'missing', `sin animación: ${a.screen.title}`); s.title = 'Puedes pedir una animación para esta acción'; d.append(s); }
-      rows.set(a.id, entry('…', a.helper ? 'helper' : '', d));
-      if (!a.helper && a.anim !== 'ask') director.push({ anim: a.anim, screen: a.screen, label: a.label });
+      c.rows.set(a.id, c.entry('…', a.helper ? 'helper' : '', d));
+      if (!a.helper && a.anim !== 'ask') c.director.push({ anim: a.anim, screen: a.screen, label: a.label });
       break;
     }
     case 'end': {
-      const li = rows.get(m.id); rows.delete(m.id);
+      const li = c.rows.get(m.id); c.rows.delete(m.id);
       if (li) { li.classList.add(m.ok ? 'ok' : 'bad'); li.dataset.i = m.ok ? '✓' : m.denied ? '⊘' : '✗'; if (m.summary) li.append(el('small', '', m.summary)); }
-      if (!m.ok && !m.denied && !li?.classList.contains('helper')) director.push({ anim: 'fail', label: m.summary, screen: { app: 'terminal', title: 'Error', lines: [{ k: '-', t: m.summary }] } });
+      if (!m.ok && !m.denied && !li?.classList.contains('helper')) c.director.push({ anim: 'fail', label: m.summary, screen: { app: 'terminal', title: 'Error', lines: [{ k: '-', t: m.summary }] } });
       break;
     }
-    case 'ask': askCard(m.ask); director.interrupt({ anim: 'ask' }); chime(660, 660); break;
-    case 'unask': asks.get(m.id)?.remove(); asks.delete(m.id); if (!asks.size) director.resume(performance.now()); break;
+    case 'ask': askCard(c, m.ask); c.director.interrupt({ anim: 'ask' }); chime(660, 660); break;
+    case 'unask': c.asks.get(m.id)?.remove(); c.asks.delete(m.id); if (!c.asks.size) c.director.resume(performance.now()); break;
     case 'done': {
-      setBusy(false);
-      for (const li of rows.values()) li.dataset.i = '–'; rows.clear();
+      c.busy = false;
+      for (const li of c.rows.values()) li.dataset.i = '–'; c.rows.clear();
       if (m.status === 'ok') {
-        entry('✉', 'ok', button(`Respuesta: ${firstLine(m.text) || 'terminado'}`, 'link', () => show('mail')));
-        mails.push({ from: 'claude', text: m.text || 'Terminado.' }); renderMails(); show('mail'); chime(784, 988, 1319);
-        director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' });
-      } else if (m.status === 'stopped') { entry('■', 'note', m.text); director.clear(); director.push({ anim: 'idle' }); }
+        c.entry('✉', 'ok', button(`Respuesta: ${firstLine(m.text) || 'terminado'}`, 'link', () => c.show('mail')));
+        c.mails.push({ from: 'claude', text: m.text || 'Terminado.' }); c.renderMails(); c.show('mail'); chime(784, 988, 1319);
+        c.director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' });
+      } else if (m.status === 'stopped') { c.entry('■', 'note', m.text); c.director.clear(); c.director.push({ anim: 'idle' }); }
       else {
-        const d = el('div'); d.append(m.text); if (m.login) d.append(el('br'), button('Iniciar sesión', '', () => api.postMessage({ t: 'login' })));
-        entry('✗', 'bad', d); show('log'); director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
+        const d = el('div'); d.append(m.text); if (m.login) d.append(el('br'), button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
+        c.entry('✗', 'bad', d); c.show('log'); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
       }
       break;
     }
     case 'history':
-      setBusy(false); director.clear(); director.push({ anim: 'idle' }); emptyLog(); mails = m.mails; renderMails(); show(mails.length ? 'mail' : 'log');
+      c.busy = false; c.director.clear(); c.director.push({ anim: 'idle' }); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
+      c.mails = m.mails; c.renderMails(); c.tab = m.mails.length ? 'mail' : 'log'; if (c === here) paint();
       break;
-    case 'sessions': $('sessions').replaceChildren(...(m.rows.length ? m.rows.map(r => { const b = button('', 'row', () => { if (r.id !== m.current) api.postMessage({ t: 'open', id: r.id }); }); b.append(el('span', '', r.title), el('time', '', ago(r.when))); b.title = r.title; if (r.id === m.current) b.setAttribute('aria-current', 'true'); return b; }) : [el('div', 'empty', 'No hay chats en esta carpeta.')])); break;
-    case 'demo': demo = { list: Object.keys(ACTS) as Anim[], since: performance.now() }; break;
+  }
+  if (m.t === 'done' && !(c === here && c.tab === 'mail')) c.unread = m.status === 'ok';
+  if (c === here) $('stop').hidden = !c.busy;
+  if (c === here && m.t === 'mode') $<HTMLSelectElement>('mode').value = c.mode;
+  if (m.t !== 'note' && m.t !== 'action' && m.t !== 'end') strip();
+}
+function onOffice(m: OfficeMsg) {
+  switch (m.t) {
+    case 'chat': { const c = chats.get(m.key); if (c) on(c, m.m); break; }
+    case 'config': sound = m.sound; break;
+    case 'demo': staff(false); demo = { list: Object.keys(ACTS) as Anim[], since: performance.now() }; break;
+    case 'office': {
+      workers = m.workers;
+      const old = new Map(chats); chats.clear();
+      for (const r of m.chats) { const c = old.get(r.key) ?? new Chat(r); c.row = r; chats.set(r.key, c); }
+      const next = chats.get(m.active)!;
+      if (next !== here) { enter(next); if (!$('staff').hidden) staff(false); } else strip();
+      duty();
+      if (!$('staff').hidden && !editing) roster();
+      break;
+    }
+    case 'sessions': $('sessions').replaceChildren(...(m.rows.length ? m.rows.map(r => { const b = button('', 'row', () => post({ t: 'open', id: r.id })); b.append(el('span', '', r.title), el('time', '', ago(r.when))); b.title = r.title; if (r.id === here?.row.session) b.setAttribute('aria-current', 'true'); return b; }) : [el('div', 'empty', 'No hay chats en esta carpeta.')])); break;
   }
 }
-window.addEventListener('message', e => on(e.data));
+window.addEventListener('message', e => onOffice(e.data));
 
 // ───────── Controles ─────────
 const text = $<HTMLTextAreaElement>('text');
 const grow = () => { text.style.height = 'auto'; text.style.height = `${text.scrollHeight + 2}px`; };
 text.oninput = grow;
 text.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>('composer').requestSubmit(); } };
-$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v) return; text.value = ''; grow(); api.postMessage({ t: 'send', text: v }); };
-$('stop').onclick = () => api.postMessage({ t: 'stop' });
-$('new').onclick = () => api.postMessage({ t: 'new' });
-$('mode').onchange = e => api.postMessage({ t: 'mode', mode: (e.target as HTMLSelectElement).value as any });
-$('tab-log').onclick = () => show('log');
-$('tab-mail').onclick = () => { show('mail'); api.postMessage({ t: 'sessions' }); };
-emptyLog(); renderMails();
-api.postMessage({ t: 'ready' });
+$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); post({ t: 'send', key: here.row.key, text: v }); };
+$('stop').onclick = () => here && post({ t: 'stop', key: here.row.key });
+$('new').onclick = () => post({ t: 'newchat' });
+$('duty').onclick = () => staff(!!$('staff').hidden);
+$('mode').onchange = e => here && post({ t: 'mode', key: here.row.key, mode: (e.target as HTMLSelectElement).value as Mode });
+$('tab-log').onclick = () => here?.show('log');
+$('tab-mail').onclick = () => { here?.show('mail'); post({ t: 'sessions' }); };
+document.addEventListener('keydown', e => {
+  const n = e.altKey && !e.ctrlKey && !e.metaKey ? /^Digit([1-9])$/.exec(e.code) : null;
+  const c = n ? [...chats.values()][Number(n[1]) - 1] : undefined;
+  if (c) { e.preventDefault(); post({ t: 'focus', key: c.row.key }); }
+  else if (e.key === 'Escape' && !$('staff').hidden) staff(false);
+});
+requestAnimationFrame(frame);
+post({ t: 'ready' });
