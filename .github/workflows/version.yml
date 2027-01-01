@@ -1,6 +1,8 @@
-# Al subir una etiqueta v0.13.0 crea la versión en GitHub con el .vsix para descargar.
+# Crea la versión en GitHub con el .vsix para descargar.
+# A mano: Actions → Publicar versión → Run workflow. También al subir una etiqueta v0.13.0.
 name: Publicar versión
 on:
+  workflow_dispatch:
   push: { tags: ['v*'] }
 permissions: { contents: write }
 jobs:
@@ -10,8 +12,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
-      - run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: echo "TAG=v$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - if: github.ref_type == 'tag'
+        run: test "$TAG" = "$GITHUB_REF_NAME"
       - run: npm ci
       - run: npm run package
-      - run: gh release create "$GITHUB_REF_NAME" pixel-office.vsix --prerelease --title "Pixel Office $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+      - run: gh release create "$TAG" pixel-office.vsix --target "$GITHUB_SHA" --prerelease --title "Pixel Office $TAG" --notes-file CHANGELOG.md
         env: { GH_TOKEN: '${{ github.token }}' }
