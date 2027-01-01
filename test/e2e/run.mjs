@@ -19,9 +19,9 @@ let w, f;
 const until = async (what, get, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await Promise.resolve().then(get).catch(() => undefined); if (v) return v; if (Date.now() > end) throw new Error(`No llegó: ${what}`); await new Promise(r => setTimeout(r, 150)); } };
 try {
   w = await app.firstWindow();
-  w.on('console', m => { if (m.type() === 'error' && /webview\.js|Content Security|pixel/i.test(m.text()) && !known.test(m.text())) errors.push(m.text()); });
+  w.on('console', m => { if (m.type() === 'error' && /dist\/webview\.js|Content Security|happy-fox-devs/i.test(m.text()) && !known.test(m.text())) errors.push(m.text()); });
   await w.waitForSelector('.activitybar', { timeout: 60000 });
-  const panel = async () => { for (const x of w.frames()) if (await x.$('.chat').catch(() => null)) return x; };
+  const panel = async () => { for (const x of w.frames()) if (x !== w.mainFrame() && await x.$('#office, #text').catch(() => null)) return x; };
   // El botón de la cabecera abre la oficina en cualquiera de los dos lados.
   const icon = w.locator('[aria-label*="Pixel Office"], [aria-label*="Oficina"]').first(); await icon.waitFor({ timeout: 40000 });
   // Un segundo clic la cerraría: solo se repite si pasa un rato sin abrirse.
@@ -37,5 +37,5 @@ try {
   await until('aviso de fin', async () => /Terminó «Vigilar cambios»/.test(await see('#log')));
   assert.deepEqual(errors, []); console.log(`Editor ${await app.evaluate(({ app: a }) => a.getVersion())}: todo bien`);
 } catch (e) {
-  fs.mkdirSync(path.join(root, 'test-results'), { recursive: true }); await w?.screenshot({ path: path.join(root, 'test-results/fallo.png') }).catch(() => {}); console.error(errors.join('\n')); console.error(e); process.exitCode = 1;
+  fs.mkdirSync(path.join(root, 'test-results'), { recursive: true }); await w?.screenshot({ path: path.join(root, 'test-results/fallo.png') }).catch(() => {}); console.error(errors.join('\n')); for (const x of w?.frames() ?? []) console.error('marco', x.url().slice(0, 120), await x.evaluate(() => [...document.querySelectorAll('[id]')].slice(0, 12).map(n => n.id).join(' ')).catch(() => '?')); console.error(e); process.exitCode = 1;
 } finally { await app.close().catch(() => {}); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); }
