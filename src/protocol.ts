@@ -70,9 +70,12 @@ export interface Worker { id: string; name: string; look: Look }
 export interface WorkerRow extends Worker { email?: string; usage?: Usage }
 export interface ChatRow { key: string; worker: string; title: string; session?: string; mode: Mode; setup: Setup }
 
+/** Control remoto: seguir este chat desde el móvil o claude.ai. */
+export interface Remote { state: 'off' | 'wait' | 'on' | 'retry'; url?: string; /** Por qué no se pudo. */ error?: string; /** Se arregla iniciando sesión. */ login?: boolean }
+
 /** Mensajes de un chat concreto. */
 export type ToView =
-  | { t: 'user'; text: string; images?: number; /** Cuándo se envió. */ at?: number }
+  | { t: 'user'; text: string; images?: number; /** Cuándo se envió. */ at?: number; /** Llegó por el control remoto. */ remote?: boolean }
   /** Trozo de la respuesta que se está escribiendo. */
   | { t: 'delta'; text: string }
   /** Texto completo de Claude; sustituye a los trozos. */
@@ -97,6 +100,7 @@ export type ToView =
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean; /** Lo cortó el límite del plan. */ limit?: boolean }
   | { t: 'mode'; mode: Mode }
+  | { t: 'remote'; remote: Remote }
   | { t: 'cache'; cache?: Cache }
   /** `running` es el modelo que respondió de verdad. */
   | { t: 'setup'; setup: Setup; running?: string }
@@ -121,4 +125,5 @@ export type ToHost =
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login' }
   | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'stophelper'; key: string; id: string } | { t: 'stopjob'; key: string; id: string } | { t: 'output'; key: string; id: string } | { t: 'helper'; key: string; id: string } | { t: 'mode'; key: string; mode: Mode }
   | { t: 'setup'; key: string; setup: Setup } | { t: 'catalog'; key: string } | { t: 'files'; q: string } | { t: 'pick'; key: string } | { t: 'drop'; key: string; uris: string[] } | { t: 'share'; on: boolean } | { t: 'terminal'; key: string; command: string }
+  | { t: 'remote'; key: string; on: boolean }
   | { t: 'answer'; key: string; id: string; answer: Answer };

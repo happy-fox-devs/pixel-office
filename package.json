@@ -2,7 +2,7 @@
   "name": "pixel-office",
   "displayName": "Pixel Office",
   "description": "Un personaje de pixel art trabaja en su oficina mientras hablas con Claude. Usa Claude Code, que debes tener instalado.",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "publisher": "happy-fox-devs",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -208,6 +208,7 @@
     "esbuild": "^0.28.2",
     "markdown-it": "^15.3.0",
     "playwright-core": "^1.63.0",
+    "qrcode-generator": "2.0.4",
     "typescript": "^7.1.2"
   }
 }

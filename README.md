@@ -27,6 +27,11 @@ Requiere VS Code 1.104 o un editor derivado equivalente. Para colocarla con un b
 - **Seguir tu uso:** el día de la oficina es tu límite de 5 horas. Al agotarlo anochece y el personaje se va a casa hasta que se renueva.
 - **Crear personajes:** elige nombre y aspecto, y cambia quién atiende cada chat.
 
+### Control remoto
+El botón del móvil, o `/remote-control`, conecta el chat con la app de Claude y [claude.ai/code](https://claude.ai/code). Escanea el código o abre el enlace. El trabajo se sigue haciendo en tu equipo, así que el editor y el chat deben quedar abiertos.
+
+Necesita una sesión iniciada con una cuenta de Claude de pago; no sirve una clave de API. En equipos y empresas, un administrador debe permitirlo. Más detalles en la [documentación de Claude Code](https://code.claude.com/docs/en/remote-control).
+
 ## Los descansos
 ![Los 20 descansos](docs/descansos.png)
 
@@ -45,6 +50,7 @@ Para verlos todos: **Pixel Office: Ver todas las animaciones**. Con «reducir mo
 
 ## Privacidad
 - Pixel Office no tiene servidores, cuentas ni telemetría. Tus mensajes van a Anthropic a través de tu Claude Code, con sus condiciones.
+- Si activas el control remoto, la conversación de ese chat se comparte también con claude.ai. Está apagado hasta que lo enciendes, chat por chat.
 - No lee ni guarda tus claves. Del archivo de configuración de Claude Code solo toma tu correo, para mostrarlo, y el identificador de la cuenta, para avisarte antes de continuar un chat que empezó con otra.
 - Guarda en tu editor los personajes, los chats abiertos, el último uso conocido y tus preferencias.
 - Claude sabe qué archivo o selección tienes abierto. Pulsa su etiqueta, sobre el cuadro de escribir, para no compartirlo.

@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
-import type { Helper, Job, HelperLog, MemoryState, Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
+import qrcode from 'qrcode-generator';
+import type { Remote as Link, Helper, Job, HelperLog, MemoryState, Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
 import { helperCast, EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import type { Cache } from '../cache.ts';
@@ -68,6 +69,7 @@ function frame(now: number) {
   if (free && shot.anim === 'park' && office.visitors.size) { breaks.stop(); shown = shot = IDLE; }
   office.buzz = c0?.buzz && now - c0.buzz.since < BUZZ && !editing && !demo ? c0.buzz : undefined;
   const met = !editing && !demo ? office.meeting : undefined;
+  office.linked = !editing && !demo && (c0?.remote.state === 'on' || c0?.remote.state === 'retry');
   office.away = !!rest && !editing && !demo;
   const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : news ? `Mensaje: ${news.text}` : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : met ? (!met.brings ? `Encargo entregado: ${met.name}` : met.bad ? `Vuelve sin lograrlo: ${met.name}` : `Informe recibido: ${met.name}`) : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
@@ -149,7 +151,7 @@ class Chat {
   director = new Director();
   talk = el('div', 'talk'); askBox = el('div');
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
-  busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
+  remote: Link = { state: 'off' }; busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
   helpers = new Map<string, Room>(); private helper?: { look: Look; role: string };
   /** Tareas en segundo plano y el aviso de la última que terminó. */
   back: string[] = []; jobs: Job[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number }; /** Terminó algo mientras trabajaba. */ buzz?: { ok: boolean; since: number };
@@ -193,8 +195,9 @@ class Chat {
     this.signed = !mine; d.append(box);
     return { d, box };
   }
-  said(text: string, images = 0, at?: number) {
+  said(text: string, images = 0, at?: number, remote = false) {
     const { d, box } = this.mail('mine', at); box.textContent = text;
+    if (remote) { const s = el('small', 'viaremote', 'Por control remoto'); s.prepend(svg(PHONE)); d.append(s); }
     if (images) { if (text) box.append(el('br')); box.append(el('span', 'pill', images > 1 ? `${images} imágenes` : 'Imagen adjunta')); }
     if (text.length > 900 || text.split('\n').length > 12) { d.classList.add('long'); const all = button('Ver mensaje completo', 'link', () => { d.classList.remove('long'); all.remove(); }); d.append(all); }
     this.add(d, true);
@@ -239,7 +242,7 @@ function enter(c: Chat) {
   // Lo escrito antes de que cargara la oficina pasa al chat que se abre.
   const early = here ? '' : text.value;
   if (here) { here.draft = text.value; here.top = chatView.on ? undefined : main.scrollTop; }
-  here = c; demo = undefined; inside = undefined; map = false; show(); remote.stop(); closeMenu();
+  here = c; demo = undefined; inside = undefined; map = false; show(); remote.stop(); closeMenu(); unlink(); far();
   main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
   if (early) { c.draft = early; post({ t: 'draft', key: c.row.key, text: early }); }
   text.value = c.draft; grow();
@@ -469,6 +472,43 @@ function crew() {
   b.replaceChildren(...(n ? [el('i'), String(n)] : [svg(GLYPH.other)]), el('span', '', word)); b.setAttribute('aria-label', n ? `${n} ${word} en marcha` : 'Tareas terminadas');
   if (waiting && here?.helpers.has(waiting)) { const h = here.helpers.get(waiting)!; waiting = ''; requestAnimationFrame(() => visit(h)); }
 }
+/** Control remoto: el botón de la barra y su ventana con el enlace y el QR. */
+const PHONE = 'M5 2h6v12H5zM7.3 12h1.4';
+function unlink() { $('farbox').hidden = true; $('far').setAttribute('aria-expanded', 'false'); }
+function link(start = false) {
+  if (!here) return;
+  closeMenu(); $('farbox').hidden = false; $('far').setAttribute('aria-expanded', 'true');
+  if (start) askRemote(true); far();
+}
+function askRemote(on: boolean) { if (here) post({ t: 'remote', key: here.row.key, on }); }
+function far() {
+  const r = here?.remote ?? { state: 'off' as const }, b = $('far'), box = $('farbox');
+  const word = { off: 'Control remoto', wait: 'Control remoto: conectando', on: 'Control remoto activado', retry: 'Control remoto: reconectando' }[r.state];
+  b.className = r.state; b.title = word; b.setAttribute('aria-label', word);
+  if (box.hidden) return;
+  const had = box.contains(document.activeElement), btns = el('div', 'btns'), parts: Node[] = [el('h3', '', word)];
+  if (r.error) { const e = el('p', 'bad', r.error); e.setAttribute('role', 'alert'); parts.push(e); }
+  if (r.state === 'off') {
+    parts.push(el('p', '', 'Sigue y controla este chat desde la app de Claude o claude.ai/code, con tu misma cuenta. El trabajo se hace en este equipo; la conversación se comparte con claude.ai mientras esté activo.'));
+    btns.append(button(r.error ? 'Reintentar' : 'Activar', '', () => askRemote(true)));
+    if (r.login) btns.append(button('Iniciar sesión', 'alt', () => post({ t: 'login' })));
+  } else if (r.state === 'wait') { parts.push(el('p', '', 'Conectando con claude.ai…')); btns.append(button('Cancelar', 'alt', () => askRemote(false))); }
+  else {
+    const code = el('canvas'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Código QR con el enlace de este chat'); qr(code, r.url!);
+    const side = el('div'), open = el('a', '', 'Abrir en claude.ai'); open.href = r.url!;
+    const copy = button('Copiar enlace', 'alt', () => { void navigator.clipboard.writeText(r.url!).then(() => { copy.textContent = 'Copiado'; setTimeout(() => { copy.textContent = 'Copiar enlace'; }, 1500); }); });
+    side.append(el('p', '', r.state === 'retry' ? 'Se cortó la conexión; reintentando…' : 'Escanea el código con el móvil. Mantén abiertos el editor y este chat.'), open);
+    const row = el('div', 'qr'); row.append(code, side); parts.push(row);
+    btns.append(copy, button('Desactivar', 'alt', () => askRemote(false)));
+  }
+  box.replaceChildren(...parts, btns); if (had) btns.querySelector('button')?.focus();
+}
+function qr(c: HTMLCanvasElement, url: string) {
+  const q = qrcode(0, 'M'); q.addData(url); q.make();
+  const n = q.getModuleCount(), s = 4, m = 4; c.width = c.height = (n + m * 2) * s;
+  const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + m) * s, (y + m) * s, s, s);
+}
 function visit(h: Room) {
   inside = h; map = false; job = undefined; remoteIn.stop();
   room.seat(h.row.id, h.look, h.tint); log.replaceChildren(h.chat.talk);
@@ -565,11 +605,12 @@ function on(c: Chat, m: ToView) {
   if (c === here && !['mode', 'setup', 'history', 'back', 'output'].includes(m.t)) demo = undefined;
   switch (m.t) {
     case 'mode': c.mode = m.mode; break;
+    case 'remote': c.remote = m.remote; if (c === here) far(); return;
     case 'cache': c.cache = m.cache; if (c === here) cacheClock(); return;
     case 'setup': c.setup = m.setup; c.running = m.running ?? (m.setup.model ? undefined : c.running); break;
     case 'user':
-      c.said(m.text, m.images, m.at); c.working(true); chime(880, 1175);
-      c.director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo') }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
+      c.said(m.text, m.images, m.at, m.remote); c.working(true); chime(880, 1175);
+      c.director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo'), ...(m.remote && { label: 'Correo desde otro dispositivo' }) }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
       break;
     case 'think': c.working(true); c.director.push({ anim: 'think' }); break;
     case 'wait': c.add(el('div', 'mark', m.label)); c.director.push({ anim: 'coffee', label: m.label }); break;
@@ -774,7 +815,7 @@ const toggle = (id: string, open: () => void) => { $(id).onclick = () => { if (m
 
 // Comandos y skills
 const TERMINAL: [string, string][] = [['plugin', 'Instalar y gestionar plugins (abre la terminal)'], ['permissions', 'Reglas de permisos (abre la terminal)'], ['hooks', 'Ver los hooks (abre la terminal)'], ['agents', 'Gestionar agentes (abre la terminal)']];
-const OURS: [string, string][] = [['clear', 'Empezar un chat nuevo'], ['model', 'Elegir modelo'], ['effort', 'Elegir esfuerzo'], ['resume', 'Abrir un chat anterior'], ['usage', 'Ver el uso del plan'], ['login', 'Iniciar sesión en Claude Code (abre la terminal)']];
+const OURS: [string, string][] = [['remote-control', 'Seguir este chat desde el móvil o claude.ai'], ['clear', 'Empezar un chat nuevo'], ['model', 'Elegir modelo'], ['effort', 'Elegir esfuerzo'], ['resume', 'Abrir un chat anterior'], ['usage', 'Ver el uso del plan'], ['login', 'Iniciar sesión en Claude Code (abre la terminal)']];
 function commands(q: string, put: (name: string) => void): Opt[] {
   const own = new Set([...OURS, ...TERMINAL].map(x => x[0]));
   const all = [...OURS.map(([name, desc]) => ({ name, desc, aliases: undefined as string[] | undefined })), ...(catalog()?.commands ?? []).filter(c => !own.has(c.name)), ...TERMINAL.map(([name, desc]) => ({ name, desc, aliases: undefined }))];
@@ -792,6 +833,7 @@ function shortcut(v: string): boolean {
     case 'resume': setTimeout(() => history(true)); return true;
     case 'usage': staff(true); return true;
     case 'login': post({ t: 'login' }); return true;
+    case 'remote-control': case 'rc': link(here.remote.state === 'off'); return true;
   }
   return false;
 }
@@ -803,7 +845,7 @@ function suggest() {
   const before = text.value.slice(0, text.selectionStart), cmd = /^\/(\S*)$/.exec(before), ref = /(?:^|\s)@([^\s@"]*)$/.exec(before);
   if (cmd) {
     if (asked !== here?.row.worker) { asked = here?.row.worker ?? ''; need(); }
-    openMenu('slash', () => commands(cmd[1].toLowerCase(), n => { const rest = text.value.slice(before.length).trimStart(); if (/^(clear|model|effort|resume|usage|login|plugin|permissions|hooks|agents)$/.test(n) && !rest) { put(''); shortcut(`/${n}`); } else put(`/${n} ${rest}`, n.length + 2); }));
+    openMenu('slash', () => commands(cmd[1].toLowerCase(), n => { const rest = text.value.slice(before.length).trimStart(); if (/^(clear|model|effort|resume|usage|login|remote-control|plugin|permissions|hooks|agents)$/.test(n) && !rest) { put(''); shortcut(`/${n}`); } else put(`/${n} ${rest}`, n.length + 2); }));
   } else if (ref) {
     fileQuery = ref[1]; post({ t: 'files', q: fileQuery });
     openMenu('text', () => fileRows.map(f => ({ name: f.slice(f.lastIndexOf('/') + 1), desc: f, run: () => { const start = before.length - ref[1].length - 1, m = `${/\s/.test(f) ? `@"${f}"` : `@${f}`} `; put(text.value.slice(0, start) + m + text.value.slice(before.length), start + m.length); } })), 'Ningún archivo coincide.');
@@ -897,11 +939,12 @@ $('duty').onclick = () => staff(!!$('staff').hidden);
 $('past').onclick = () => history(!!$('history').hidden);
 $('find').oninput = listPast;
 $('down').onclick = toEnd;
+$('far').onclick = () => { if ($('farbox').hidden) link(); else unlink(); };
 $('crew').onclick = () => { if (map || inside || job) leave(); else openMap(); };
 $('jstop').onclick = () => { if (here && job) post({ t: 'stopjob', key: here.row.key, id: job.id }); };
 $('upmap').onclick = openMap; $('leave').onclick = leave;
 $('dismiss').onclick = () => { if (here && inside) post({ t: 'stophelper', key: here.row.key, id: inside.row.id }); };
-document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
+document.addEventListener('pointerdown', e => { if (!$('farbox').hidden && !(e.target as HTMLElement).closest('#farbox, #far')) unlink(); if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
 new ResizeObserver(() => { document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`); }).observe($('composer'));
 new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`)).observe($('asks'));
 
@@ -923,6 +966,7 @@ document.addEventListener('keydown', e => {
   if (c) { e.preventDefault(); post({ t: 'focus', key: c.row.key }); }
   else if (e.key !== 'Escape') return;
   else if (!$('menu').hidden) closeMenu();
+  else if (!$('farbox').hidden) { unlink(); $('far').focus(); }
   else if (!$('helpers').hidden) leave();
   else if (!$('history').hidden) { history(false); $('past').focus(); }
   else if (!$('staff').hidden) staff(false);

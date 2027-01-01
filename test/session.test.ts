@@ -70,7 +70,7 @@ test('otra cuenta: nada se envía hasta aceptar', async () => {
   const no = r.s.send('secreto'); await tickle(); assert.equal(r.last('ask').ask.kind, 'account'); assert.equal(r.runs.length, 0);
   r.s.answer(r.last('ask').ask.id, { allow: false }); await no; assert.deepEqual(sent, []); assert.equal(r.last('done').status, 'stopped');
   const yes = r.s.send('vale'); await tickle(); r.s.answer(r.last('ask').ask.id, { allow: true }); await yes; await tickle();
-  assert.deepEqual(sent, ['vale']); assert.deepEqual(r.runs[0].extraArgs, { 'allow-account-switch': null }); assert.equal(r.runs[0].resume, 's1');
+  assert.deepEqual(sent, ['vale']); assert.ok('allow-account-switch' in r.runs[0].extraArgs); assert.equal(r.runs[0].resume, 's1');
 });
 
 test('otra cuenta: cambiar de chat mientras pregunta cancela el envío', async () => {
@@ -82,7 +82,7 @@ test('otra cuenta: cambiar de chat mientras pregunta cancela el envío', async (
 test('otra cuenta: también si el aviso viene de Claude Code', async () => {
   const sent: string[] = [];
   const r = rig(async function* (t, o) {
-    if (!o.extraArgs) { o.stderr('This session was started with X, and this run would send its history using Y'); throw new Error('exit 1'); }
+    if (!('allow-account-switch' in o.extraArgs)) { o.stderr('This session was started with X, and this run would send its history using Y'); throw new Error('exit 1'); }
     sent.push(t); yield ok('ok');
   });
   r.s.reset('s1'); await r.s.send('hola'); await tickle();
@@ -162,4 +162,58 @@ test('modelo y esfuerzo: al empezar y en marcha; si falla, vuelve al anterior', 
   await r.s.send('a'); await tickle(); assert.equal(r.runs[0].model, 'opus'); assert.equal(r.runs[0].effort, 'low'); assert.equal(r.last('setup').running, 'm-1');
   await r.s.setSetup({ model: 'haiku' }); assert.deepEqual(calls, [['m', 'haiku'], { effortLevel: null }]);
   bad = true; await r.s.setSetup({ model: 'zzz' }); assert.equal(r.s.setup.model, 'haiku');
+});
+
+function phone(over: any = {}, deps: Partial<SessionDeps> = {}) {
+  const calls: any[] = [], feed: any[] = []; let wake: any;
+  const out: ToView[] = [];
+  const s = new Session({ cwd: '/p', claudePath: () => '/c', exists: () => false, currentAccount: () => undefined, sessionAccount: async () => undefined, emit: m => out.push(m),
+    query: ({ options }: any) => {
+      const g: any = (async function* () { for (;;) { while (feed.length) { const m = feed.shift(); if (m === 'fin') throw new Error('exit 1'); yield m; } await new Promise(r => { wake = r; }); } })();
+      g.close = () => {}; g.options = options; g.enableRemoteControl = over.enable ?? (async (on: boolean, name?: string) => { calls.push([on, name]); return on ? { session_url: 'https://claude.ai/code/x' } : undefined; });
+      return g;
+    }, ...deps });
+  return { s, out, calls, push: async (...m: any[]) => { feed.push(...m); wake?.(); await tickle(); }, state: () => (out.filter(m => m.t === 'remote').at(-1) as any)?.remote, of: (t: string) => out.filter(m => m.t === t) as any[] };
+}
+const typed = (text: string, uuid: string, more = {}) => ({ type: 'user', uuid, isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: text }, ...more });
+
+test('control remoto: se activa sin enviar nada, muestra lo escrito fuera y se desactiva', async () => {
+  const p = phone(); await p.s.setRemote(true, 'Mi chat'); await tickle();
+  assert.deepEqual(p.calls, [[true, 'Mi chat']]); assert.deepEqual(p.state(), { state: 'on', url: 'https://claude.ai/code/x' });
+  await p.push(typed('desde el móvil', 'u1'), typed('desde el móvil', 'u1'), typed('<task-notification>x</task-notification>', 'u2'), typed('otro', 'u3', { origin: { kind: 'peer' } }));
+  assert.deepEqual(p.of('user').map(m => [m.text, m.remote]), [['desde el móvil', true]]); assert.equal(p.s.busy, true);
+  await p.s.setRemote(false); assert.equal(p.state().state, 'off'); assert.deepEqual(p.calls.at(-1), [false, undefined]);
+});
+
+test('control remoto: el mensaje propio no se repite', async () => {
+  let id = ''; const p = phone({}, {}); await p.s.setRemote(true);
+  const live = (p.s as any).live, push = live.inbox.push.bind(live.inbox); live.inbox.push = (c: any, u: string) => { id = u; push(c, u); };
+  await p.s.send('hola'); await p.push(typed('hola', id)); assert.equal(p.of('user').length, 1);
+});
+
+test('control remoto: corte, reconexión, pérdida y cierre', async () => {
+  const p = phone(); await p.s.setRemote(true); const st = (state: string, detail?: string) => p.push({ type: 'system', subtype: 'bridge_state', state, detail });
+  await st('reconnecting'); assert.equal(p.state().state, 'retry'); await st('connected'); assert.equal(p.state().state, 'on');
+  await st('failed', 'adiós'); assert.match(p.state().error, /adiós/); assert.equal(p.of('mark').at(-1).text, 'Se perdió el control remoto');
+  await p.s.setRemote(true); p.s.reset(); assert.equal(p.state().state, 'off');
+});
+
+test('control remoto: sin sesión se explica, y cancelar mientras conecta lo corta', async () => {
+  const p = phone({ enable: async () => { throw new Error('/login'); } }); await p.s.setRemote(true); assert.equal(p.state().login, true);
+  let go: any; const seen: boolean[] = []; const q = phone({ enable: (on: boolean) => { seen.push(on); return on ? new Promise(r => { go = r; }) : Promise.resolve(); } });
+  const w = q.s.setRemote(true); await tickle(); await q.s.setRemote(false); assert.equal(q.state().state, 'off');
+  go({ session_url: 'https://claude.ai/code/x' }); await w; assert.deepEqual(seen, [true, false]); assert.equal(q.state().state, 'off');
+});
+
+test('control remoto: con otra cuenta pregunta antes de compartir el historial', async () => {
+  const p = phone({}, { currentAccount: () => 'B', sessionAccount: async () => 'A' }); p.s.reset('s1');
+  const no = p.s.setRemote(true); await tickle(); assert.equal(p.calls.length, 0); p.s.answer(p.of('ask').at(-1).ask.id, { allow: false }); await no; assert.equal(p.state().state, 'off'); assert.equal(p.calls.length, 0);
+  const yes = p.s.setRemote(true); await tickle(); p.s.answer(p.of('ask').at(-1).ask.id, { allow: true }); await yes; assert.equal(p.state().state, 'on');
+});
+
+test('un permiso respondido desde otro dispositivo no figura como rechazado', async () => {
+  const c = new AbortController(); let got: any;
+  const r = rig(async function* (_t, o) { yield say(use('Bash', { command: 'ls' })); got = await o.canUseTool('Bash', { command: 'ls' }, { signal: c.signal, toolUseID: 't1' }); yield res('t1', 'a'); yield ok('fin'); });
+  await r.s.send('x'); await tickle(); c.abort(); await tickle();
+  assert.equal(got.behavior, 'deny'); assert.ok(!r.last('end').denied); assert.equal(r.last('end').ok, true); assert.equal(r.last('unask').id, r.last('ask').ask.id);
 });

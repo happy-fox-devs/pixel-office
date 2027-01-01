@@ -522,6 +522,14 @@ function buzz(g: G, x: number, y: number, ok: boolean, t: number, still: boolean
   bubble(g, x, y - 5, ok ? 'check' : 'cross', ok ? '#2f8f5b' : C.red);
 }
 
+/** Móvil de pie en la mesa, conectado al chat. */
+function link(g: G, x: number, y: number, t: number, still: boolean) {
+  x = Math.round(x); y = Math.round(y);
+  rect(g, x - 3, y - 11, 7, 11, C.ink); rect(g, x - 2, y - 10, 5, 8, '#5fd08a'); rect(g, x - 1, y - 8, 3, 1, '#eafff2'); rect(g, x - 1, y - 6, 2, 1, '#eafff2');
+  const n = still ? 2 : Math.floor(t / 500) % 3;
+  if (n > 0) rect(g, x, y - 14, 1, 1, '#5fd08a'); if (n > 1) { rect(g, x - 2, y - 16, 5, 1, '#5fd08a'); rect(g, x - 3, y - 15, 1, 1, '#5fd08a'); rect(g, x + 3, y - 15, 1, 1, '#5fd08a'); }
+}
+
 /** Móvil en su soporte, con la terminal a distancia. (x, y) es el suelo. */
 function stand(g: G, x: number, y: number, t: number) {
   x = Math.round(x); y = Math.round(y);
@@ -638,6 +646,8 @@ export class Office {
   private cat?: { x: number; y: number; walk: boolean; left: boolean };
   /** Algo de fondo terminó mientras trabaja. */
   buzz?: { ok: boolean; since: number };
+  /** Hay un móvil conectado por control remoto. */
+  linked = false;
   /** Momento en que se usó la memoria por última vez. */
   private lit = -1e9;
   private walking = false;
@@ -774,6 +784,7 @@ export class Office {
     for (const e of extras) if (e.d > mine) e.draw();
     if (!this.walking && !leaving) { if (rung) alert(g, fx, fy - 42, this.phone === 'ok', ring); else if (met) this.pass(g, met, now); else a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0)); }
     if (this.buzz && !this.absent && !rung && this.phone !== 'run') { const [bx, by] = iso(90, 27, 18); buzz(g, bx, by, this.buzz.ok, now - this.buzz.since, this.still); }
+    else if (this.linked && this.phone !== 'run') { const [bx, by] = iso(90, 27, 18); link(g, bx, by, now, this.still); }
     // Luz ambiente; lo que brilla se vuelve a dibujar encima
     const dark = sun >= 1 ? (this.absent ? 0.58 : 0.3) : 0;
     if (dark || sun > 0.6) { g.fillStyle = dark ? `rgba(18,16,58,${dark})` : `rgba(255,120,40,${((sun - 0.6) * 0.32).toFixed(3)})`; g.fillRect(0, 0, W, H); }

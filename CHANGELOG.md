@@ -2,6 +2,10 @@
 
 Las versiones con el segundo número impar (0.13) son de prueba; con número par, estables.
 
+## 0.13.1
+- Control remoto: el botón del móvil (o `/remote-control`) conecta el chat con la app de Claude y claude.ai/code, con enlace y código QR. Lo que escribas allí aparece también aquí, y los permisos se pueden responder desde cualquiera de los dos. Mientras está activo hay un móvil sobre la mesa.
+- Corregido: un permiso que se retiraba sin que respondieras figuraba como «No lo permitiste».
+
 ## 0.13.0 — primera beta pública
 - 20 descansos: se añaden cómic, cubo, avión de papel, música, yoga, dardos y la visita del gato.
 - El personaje se levanta mucho menos: pasa de 1 a 3 minutos en su puesto entre descansos, y con una acción en marcha casi siempre descansa en la silla.

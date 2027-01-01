@@ -51,11 +51,13 @@
   <section id="asks" aria-live="assertive"></section>
   <form id="composer">
     <div id="menu" role="listbox" aria-label="Opciones" hidden></div>
+    <div id="farbox" role="dialog" aria-label="Control remoto" hidden></div>
     <div id="chips"></div>
     <textarea id="text" rows="1" placeholder="Escribe un correo…" aria-label="Mensaje" aria-controls="menu"></textarea>
     <div class="bar">
       <button type="button" id="plus" title="Adjuntar" aria-label="Adjuntar"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
       <button type="button" id="slash" title="Comandos y skills (/)" aria-label="Comandos y skills"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 5.2 6.2 10.8"/></svg></button>
+      <button type="button" id="far" title="Control remoto" aria-label="Control remoto" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M5 2h6v12H5zM7.3 12h1.4"/></svg></button>
       <button type="button" id="crew" title="Ver tareas y ayudantes" aria-expanded="false" hidden></button>
       <button type="button" id="model" title="Modelo y esfuerzo"></button>
       <span id="cache" role="img" hidden></span>

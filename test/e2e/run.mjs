@@ -40,6 +40,12 @@ try {
   await until('botón de tareas', async () => /1/.test(await see('#crew'))); await f.click('#crew'); await f.click('.jobs .seat');
   await until('salida de la tarea', async () => /caso 2 ok/.test(await see('#joutput'))); await f.click('#leave');
   await until('aviso de fin', async () => /Terminó «Vigilar cambios»/.test(await see('#log')));
+  // Control remoto: enlace, mensaje que llega de fuera y desconexión.
+  await f.fill('#text', '/rc'); await f.press('#text', 'Escape'); await f.press('#text', 'Enter');
+  await until('enlace remoto', () => f.$('#farbox .qr a[href="https://claude.ai/code/session_prueba"]'));
+  await until('mensaje del móvil', async () => /hola desde el móvil.*Por control remoto/.test(await see('#log'))); await until('respuesta al móvil', async () => /Recibido en el equipo/.test(await see('#log')));
+  if (process.env.PIXEL_SHOT) await w.screenshot({ path: process.env.PIXEL_SHOT });
+  await f.click('#farbox .btns button:last-child'); await until('remoto apagado', async () => /Control remoto desactivado/.test(await see('#log')));
   assert.deepEqual(errors, []); console.log(`Editor ${await app.evaluate(({ app: a }) => a.getVersion())}: todo bien`);
 } catch (e) {
   fs.mkdirSync(path.join(root, 'test-results'), { recursive: true }); await w?.screenshot({ path: path.join(root, 'test-results/fallo.png') }).catch(() => {}); console.error(errors.join('\n')); console.error('PANEL', JSON.stringify(await f?.evaluate(() => ({ caption: document.querySelector('#caption')?.textContent, log: document.querySelector('#log')?.innerText.slice(0, 1500), text: document.querySelector('#text')?.value, ask: document.querySelector('.ask')?.textContent.slice(0, 300), visible: document.visibilityState })).catch(String))); for (const x of w?.frames() ?? []) console.error('marco', x.url().slice(0, 120), await x.evaluate(() => [...document.querySelectorAll('[id]')].slice(0, 12).map(n => n.id).join(' ')).catch(() => '?')); console.error(e); process.exitCode = 1;

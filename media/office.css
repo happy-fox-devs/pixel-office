@@ -140,6 +140,13 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .opt.at, .opt:hover { background: var(--panel); outline: 1px solid var(--line); } .opt.at { outline-color: var(--focus); }
 #menu.mode .opt { flex-wrap: wrap; row-gap: 0; } #menu.mode .opt b { flex: 1; max-width: none; } #menu.mode .opt small { order: 1; flex: 1 0 100%; white-space: normal; }
 
+/* ── Control remoto ── */
+.bar #far.on { background: var(--teal); color: var(--on-teal, #fff); } .bar #far.retry, .bar #far.wait { color: var(--gold); }
+#farbox { position: absolute; z-index: 4; left: -1px; right: -1px; bottom: calc(100% + 6px); max-width: 420px; max-height: 60vh; overflow-y: auto; padding: 10px 12px; background: var(--panel-3); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); }
+#farbox h3 { margin: 0 0 6px; color: var(--gold); font: 700 11px/1.4 var(--mono); } #farbox p { margin: 0 0 10px; color: var(--soft); overflow-wrap: anywhere; } #farbox p.bad { color: var(--bad, #ff9d94); }
+.qr { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; } .qr canvas { flex: none; width: 132px; height: 132px; border-radius: 4px; image-rendering: pixelated; } .qr a { color: var(--link); }
+.viaremote { display: flex; align-items: center; gap: 4px; padding: 0 11px 7px; opacity: .75; } .viaremote svg { width: 12px; height: 12px; }
+
 /* ── Chats anteriores ── */
 #history { position: absolute; z-index: 5; top: calc(100% + 4px); right: 6px; width: min(420px, calc(100vw - 12px)); max-height: 62vh; display: flex; flex-direction: column; }
 #history input { flex: none; margin: 8px; background: var(--panel-2); } #sessions { overflow-y: auto; padding: 0 4px 6px; }

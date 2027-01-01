@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, outputText, resultText, summarize } from './actions.ts';
 import { guestOf, memoryNote, memoryAnswer } from './memory.ts';
 import { cacheFrom, type Cache } from './cache.ts';
 import { toCatalog } from './catalog.ts';
-import type { Helper, Job, Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
+import type { Helper, Job, Answer, Ask, Catalog, Mode, Remote, Setup, ToView } from './protocol.ts';
+import { userText } from './transcript.ts';
 
 export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -30,7 +32,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake?: () => void;
   private closed = false;
-  push(content: Content) { this.items.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }); this.wake?.(); }
+  push(content: Content, uuid: SDKUserMessage['uuid']) { this.items.push({ type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null }); this.wake?.(); }
   close() { this.closed = true; this.wake?.(); }
   async *[Symbol.asyncIterator]() {
     for (;;) {
@@ -43,6 +45,8 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 
 const OTHER_ACCOUNT = /This session was started with[\s\S]*|[\s\S]*--allow-account-switch[\s\S]*/;
 const LOGIN = /not logged in|please run \/login|\/login|invalid api key|authentication_failed|oauth token/i;
+/** El SDK lo ofrece pero aún no lo declara en sus tipos. */
+type RemoteQuery = Query & { enableRemoteControl(on: boolean, name?: string): Promise<{ session_url?: string; bridge_session_id?: string } | undefined> };
 const MODES: Mode[] = ['default', 'acceptEdits', 'plan', 'auto'];
 
 interface Live { q: Query; inbox: Inbox; stderr: string; lastText: string; stopped: boolean; busy: boolean; limited: boolean; known?: boolean }
@@ -54,6 +58,11 @@ export class Session {
   private running?: string;
   cache?: Cache;
   private live?: Live;
+  private remote: Remote = { state: 'off' };
+  private remoteTry = 0;
+  private remoteName = '';
+  /** Mensajes ya mostrados: los demás que devuelva Claude Code se escribieron en otro dispositivo. */
+  private shown = new Set<string>();
   private tools = new Map<string, { tool: string; input: any; denied?: boolean }>();
   private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
   /** Ayudantes de este proceso, por su tarea y por la acción que los llamó. */
@@ -84,21 +93,81 @@ export class Session {
   }
 
   private async deliver(text: Content) {
-    const epoch = this.epoch;
     this.lastSent = text;
+    if (!(await this.permit(this.epoch)) || (!this.live && !this.start())) return;
+    this.d.emit({ t: 'think' });
+    this.live!.busy = true;
+    const uuid = randomUUID(); this.shown.add(uuid);
+    this.live!.inbox.push(text, uuid);
+  }
+
+  /** Antes de enviar el historial a una cuenta distinta hay que preguntar. */
+  private async permit(epoch: number): Promise<boolean> {
     if (this.id) {
       const [now, before] = [this.d.currentAccount(), await this.d.sessionAccount(this.id)];
-      if (epoch !== this.epoch) return;
+      if (epoch !== this.epoch) return false;
       if (now && before && now !== before && this.approved !== now) {
-        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta que tiene ahora la sesión iniciada en Claude Code.', epoch))) return;
+        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta que tiene ahora la sesión iniciada en Claude Code.', epoch))) return false;
         this.approved = now; this.allowSwitch = true;
         this.shutdown();
       }
     }
-    if (!this.live && !this.start()) return;
-    this.d.emit({ t: 'think' });
-    this.live!.busy = true;
-    this.live!.inbox.push(text);
+    return true;
+  }
+
+  private get linked() { return this.remote.state !== 'off'; }
+  private tellRemote(r: Remote) {
+    const before = this.remote.state, had = before === 'on' || before === 'retry';
+    this.remote = r; this.d.emit({ t: 'remote', remote: r });
+    if (r.state === 'on' && !had) this.d.emit({ t: 'mark', text: 'Control remoto activado' });
+    if (r.state === 'off' && had) this.d.emit({ t: 'mark', text: r.error ? 'Se perdió el control remoto' : 'Control remoto desactivado' });
+  }
+  /** Conecta este chat con el móvil y claude.ai, o lo desconecta. Claude sigue trabajando aquí. */
+  async setRemote(on: boolean, name = this.remoteName) {
+    const epoch = this.epoch;
+    if (!on) {
+      const before = this.remote, q = this.live?.q as RemoteQuery | undefined;
+      if (before.state === 'off') return;
+      this.remoteTry++;
+      // Si aún conectaba, se corta en cuanto termine de conectar.
+      if (before.state === 'wait') return this.tellRemote({ state: 'off' });
+      try { await q?.enableRemoteControl(false); } catch { if (epoch === this.epoch && this.linked) this.tellRemote({ ...before, error: 'No se pudo desactivar. Inténtalo de nuevo o cierra este chat.' }); return; }
+      if (epoch === this.epoch && this.linked) this.tellRemote({ state: 'off' });
+      return;
+    }
+    if (this.remote.state !== 'off') return;
+    this.remoteName = name;
+    const n = ++this.remoteTry, mine = () => n === this.remoteTry && epoch === this.epoch;
+    this.tellRemote({ state: 'wait' });
+    const ok = await this.permit(epoch);
+    if (!mine()) return;
+    if (!ok || (!this.live && !this.start())) return this.tellRemote({ state: 'off' });
+    const live = this.live!, q = live.q as RemoteQuery;
+    try {
+      const r = await q.enableRemoteControl(true, name.slice(0, 80) || undefined);
+      const url = r?.session_url ?? (r?.bridge_session_id && `https://claude.ai/code/${r.bridge_session_id}`);
+      if (this.live !== live) return;
+      if (!mine()) { if (!this.linked) await q.enableRemoteControl(false).catch(() => {}); return; }
+      if (!url || !/^https:\/\//.test(url)) throw new Error('Claude Code no dio un enlace. Prueba a actualizarlo.');
+      this.tellRemote({ state: 'on', url });
+    } catch (e) { if (this.live === live && mine()) this.tellRemote(remoteError(e instanceof Error ? e.message : String(e))); }
+  }
+  private bridge(state: unknown, detail: unknown) {
+    const r = this.remote;
+    if (r.state !== 'on' && r.state !== 'retry') return;
+    if (state === 'failed') { this.remoteTry++; this.tellRemote(remoteError(String(detail ?? 'se cortó la conexión'))); }
+    else if (state === 'reconnecting' && r.state === 'on') this.tellRemote({ state: 'retry', url: r.url });
+    else if ((state === 'connected' || state === 'ready') && r.state === 'retry') this.tellRemote({ state: 'on', url: r.url });
+  }
+  /** Claude Code devuelve cada mensaje al leerlo; los que no salieron de aquí vienen del control remoto. */
+  private echo(m: { uuid?: string; parent_tool_use_id: string | null; message: SDKUserMessage['message']; origin?: { kind: string } }, live: Live) {
+    if (!this.linked || m.parent_tool_use_id || !m.uuid || this.shown.has(m.uuid)) return;
+    if (m.origin && m.origin.kind !== 'human') return;
+    const blocks = typeof m.message.content === 'string' ? [{ type: 'text' as const, text: m.message.content }] : m.message.content;
+    const text = userText(blocks.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('\n')), images = blocks.filter(b => b.type === 'image').length;
+    if (!text && !images) return;
+    this.shown.add(m.uuid); live.busy = true;
+    this.d.emit({ t: 'user', text, images: images || undefined, at: Date.now(), remote: true }); this.d.emit({ t: 'think' });
   }
 
   private get memory() { return !!this.d.memory?.(); }
@@ -160,7 +229,7 @@ export class Session {
         systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], includePartialMessages: true, includeHookEvents: this.memory, forwardSubagentText: true,
         stderr: s => { live.stderr = (live.stderr + s).slice(-4000); },
         canUseTool: this.canUseTool,
-        ...(this.allowSwitch ? { extraArgs: { 'allow-account-switch': null } } : {}),
+        extraArgs: { 'replay-user-messages': null, ...(this.allowSwitch ? { 'allow-account-switch': null } : {}) },
       },
     });
     this.live = live;
@@ -176,16 +245,19 @@ export class Session {
     this.live = undefined;
     this.clearAsks();
     this.dismiss(true);
+    const only = !live.busy && this.remote.state === 'wait';
+    if (this.remote.state !== 'off') { this.remoteTry++; this.tellRemote({ state: 'off', error: 'Claude Code se cerró.' }); }
     if (live.stopped) return;
-    this.fail([live.stderr.trim(), failure].filter(Boolean).join('\n') || 'Claude Code se cerró inesperadamente.');
+    this.fail([live.stderr.trim(), failure].filter(Boolean).join('\n') || 'Claude Code se cerró inesperadamente.', false, only);
   }
 
-  private fail(text: string, limit = false) {
+  /** `only`: no había ningún mensaje en curso, solo se conectaba el control remoto. */
+  private fail(text: string, limit = false, only = false) {
     const other = !this.allowSwitch && text.match(OTHER_ACCOUNT)?.[0];
     if (other) {
       const epoch = this.epoch;
       this.shutdown();
-      void this.askAccount(other.trim().slice(0, 600), epoch).then(ok => { if (ok) { this.allowSwitch = true; this.approved = this.d.currentAccount(); return this.deliver(this.lastSent); } });
+      void this.askAccount(other.trim().slice(0, 600), epoch).then(ok => { if (ok) { this.allowSwitch = true; this.approved = this.d.currentAccount(); return only ? this.setRemote(true) : this.deliver(this.lastSent); } });
       return;
     }
     this.d.emit({ t: 'done', status: 'error', text, login: !limit && LOGIN.test(text), limit });
@@ -193,6 +265,8 @@ export class Session {
 
   private handle(m: SDKMessage, live: Live) {
     const { emit, cwd, exists } = this.d;
+    const raw = m as { subtype?: string; state?: unknown; detail?: unknown };
+    if (m.type === 'system' && raw.subtype === 'bridge_state') return this.bridge(raw.state, raw.detail);
     switch (m.type) {
       case 'system':
         if (m.subtype === 'init') {
@@ -274,6 +348,7 @@ export class Session {
         if (m.parent_tool_use_id === null && m.event.type === 'content_block_delta' && m.event.delta.type === 'text_delta') emit({ t: 'delta', text: m.event.delta.text });
         break;
       case 'user': {
+        if ('isReplay' in m && m.isReplay) { this.echo(m, live); break; }
         const helper = this.helperOf(m);
         if (!Array.isArray(m.message.content)) break;
         for (const b of m.message.content) {
@@ -307,20 +382,24 @@ export class Session {
     }
   }
 
+  /** Si la petición se retiró, se respondió desde otro dispositivo o se detuvo: no es un rechazo de aquí. */
   private canUseTool: CanUseTool = async (tool, input, o): Promise<PermissionResult> => {
     const signal = o.signal;
     if (tool === 'AskUserQuestion' && Array.isArray(input.questions)) {
       const a = await this.ask(id => ({ id, kind: 'question', questions: input.questions as any }), signal);
+      if (!a.allow && signal.aborted) return GONE;
       return a.allow ? { behavior: 'allow', updatedInput: { ...input, answers: a.answers ?? {} } } : this.deny(o.toolUseID, tool, input, 'El usuario prefirió no responder.');
     }
     if (tool === 'ExitPlanMode') {
       const a = await this.ask(id => ({ id, kind: 'plan', plan: String(input.plan ?? '') }), signal);
+      if (!a.allow && signal.aborted) return GONE;
       return a.allow ? { behavior: 'allow', updatedInput: input } : this.deny(o.toolUseID, tool, input, a.feedback || 'El usuario quiere seguir ajustando el plan.');
     }
     const look = describe(tool, input, o.toolUseID, this.d.cwd, this.d.exists, this.memory);
     const updates = o.suppressAlwaysAllowRule ? undefined : o.suggestions;
     const reason = [o.agentID ? `Lo pide ${this.helpers.has(o.agentID) ? `el ayudante «${this.helpers.get(o.agentID)!.name}»` : 'un ayudante'}.` : '', o.decisionReason ?? '', o.blockedPath ? `Fuera del proyecto: ${o.blockedPath}` : ''].filter(Boolean).join(' ');
     const a = await this.ask(id => ({ id, kind: 'permission', title: look.label, screen: look.screen, reason: reason || undefined, always: alwaysLabel(updates) }), signal);
+    if (!a.allow && signal.aborted) return GONE;
     if (!a.allow) return this.deny(o.toolUseID, tool, input, a.feedback ? `El usuario lo rechazó y dijo: ${a.feedback}` : 'El usuario rechazó esta acción.');
     return { behavior: 'allow', updatedInput: input, ...(a.always && updates ? { updatedPermissions: updates } : {}) };
   };
@@ -357,6 +436,7 @@ export class Session {
     this.d.emit({ t: 'mode', mode: this.mode });
     this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
     this.d.emit({ t: 'cache', cache: this.cache });
+    if (this.linked) this.d.emit({ t: 'remote', remote: this.remote });
     if (this.back.size || this.jobs.size) this.tellBack();
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
@@ -404,7 +484,8 @@ export class Session {
 
   /** Empieza de cero, o deja lista una conversación anterior para continuarla. */
   reset(id?: string) {
-    this.epoch++;
+    this.epoch++; this.remoteTry++;
+    if (this.remote.state === 'wait') this.tellRemote({ state: 'off' });
     this.shutdown();
     this.clearAsks();
     this.jobs.clear();
@@ -415,7 +496,8 @@ export class Session {
   private shutdown() {
     const live = this.live;
     this.live = undefined;
-    this.tools.clear();
+    this.tools.clear(); this.shown.clear();
+    if (this.remote.state === 'on' || this.remote.state === 'retry') { this.remoteTry++; this.tellRemote({ state: 'off' }); }
     this.dismiss(true); this.helpers.clear();
     live?.inbox.close();
     live?.q.close();
@@ -423,6 +505,13 @@ export class Session {
   dispose() { this.reset(); }
 }
 
+const GONE: PermissionResult = { behavior: 'deny', message: 'La petición se retiró.' };
+function remoteError(raw: string): Remote {
+  const s = raw.replace(/^Error:\s*/, '').trim();
+  if (LOGIN.test(s) || /full-scope|claude\.ai (login|subscription|account)|re-?auth/i.test(s)) return { state: 'off', login: true, error: 'El control remoto necesita una sesión iniciada con tu cuenta de Claude (no sirve una clave de API).' };
+  if (/polic|organi[sz]ation|admin/i.test(s)) return { state: 'off', error: `Tu organización no lo permite, o falta activarlo. ${s}`.slice(0, 400) };
+  return { state: 'off', error: `No se pudo conectar: ${s}`.slice(0, 400) };
+}
 function alwaysLabel(u?: PermissionUpdate[]): string | undefined {
   if (!u?.length) return;
   if (u.every(x => x.type === 'setMode')) return u.some(x => x.type === 'setMode' && x.mode === 'acceptEdits') ? 'Permitir todas las ediciones en esta conversación' : undefined;

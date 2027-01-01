@@ -293,6 +293,7 @@ class Office implements vscode.WebviewViewProvider {
         if (c.session.mode !== 'plan') await this.ctx.globalState.update(MODE, c.session.mode);
         return this.sync();
       }
+      case 'remote': { const c = this.chat(m.key); return c?.session.setRemote(m.on, c.title || path.basename(this.cwd)); }
       case 'answer': return this.chat(m.key)?.session.answer(m.id, m.answer);
       case 'newchat': return this.newChat(m.worker);
       case 'focus': if (this.chat(m.key)) { this.active = m.key; this.sync(); } return;
