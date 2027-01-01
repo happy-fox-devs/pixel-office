@@ -145,3 +145,12 @@ test('personajes: datos dañados se reparan', () => {
   assert.equal(w.id, 'x'); assert.equal(w.name, 'Sin nombre'); assert.equal(w.look.skin, '#f2b48c'); assert.equal(w.look.style, 'short');
   assert.equal(cleanWorker({ id: 'main', own: true }).own, false);
 });
+test('límite del plan: avisa del uso y marca el chat como cortado', async () => {
+  const seen: any[] = [];
+  const r = rig(async function* (t) {
+    yield { type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } };
+    if (t === 'a') { yield { ...say({ type: 'text', text: 'Límite' }), error: 'rate_limit' }; yield { type: 'result', subtype: 'success', is_error: true, result: 'You hit your limit' }; } else yield { type: 'result', subtype: 'success', is_error: true, result: 'otro fallo' };
+  }, { onLimits: i => seen.push(i) });
+  await r.s.send('a'); await tickle(); assert.equal(r.last('done').limit, true); assert.equal(seen.length, 1);
+  await r.s.send('b'); await tickle(); assert.equal(r.last('done').limit, false);
+});

@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import type { Ask, Answer, Anim, ChatRow, Look, Mail, Mode, OfficeMsg, Screen, ToHost, ToView, WorkerRow } from '../protocol.ts';
 import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
+import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import { Director, type Shot } from './director.ts';
 import { ACTS, Office, portrait } from './office.ts';
 
@@ -46,11 +47,18 @@ function frame(now: number) {
     else shot = shown?.anim === demo.list[i] && shown.label?.startsWith(`${i + 1}/`) ? shown : { anim: demo.list[i], label: `${i + 1}/${demo.list.length} · ${CAPTION[demo.list[i]] || 'Esperando'}` };
   }
   if (shot !== shown) present(shot);
-  const caption = office.changing ? 'Cambio de turno' : shot.label ?? CAPTION[shot.anim];
+  const rest = resting(here);
+  office.away = !!rest && !editing && !demo;
+  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
 }
 const IDLE: Shot = { anim: 'idle' };
+/** Está en casa si se agotó el plan, no hay uso extra y no queda nada en marcha. */
+function resting(c?: Chat) {
+  const u = workerOf(c)?.usage;
+  return c && !c.busy && !c.asks.size && !c.director.pending && c.director.current.anim === 'idle' && !u?.extra ? exhausted(u, Date.now()) : undefined;
+}
 
 // ───────── Sonido ─────────
 let replaying = false, sound = true, audio: AudioContext | undefined;
@@ -155,14 +163,33 @@ function staff(open: boolean) {
   editing = false; $('staff').hidden = !open; $('desk').hidden = open; $('duty').setAttribute('aria-expanded', String(open));
   duty();
   if (!open) return;
-  post({ t: 'refresh' });
+  post({ t: 'refresh' }); post({ t: 'usage' });
   roster();
 }
 function duty() {
   const w = workerOf(here);
   if (!w || editing) return;
-  office.onDuty(w.id, w.look);
+  office.onDuty(w.id, w.look); meter();
   $('dutyname').textContent = w.name; portrait($<HTMLCanvasElement>('dutyface'), w.look);
+}
+function gauge(w: Window) {
+  const p = pctNow(w, Date.now())!, g = el('span', `gauge${p >= 90 ? ' hot' : p >= 70 ? ' warm' : ''}`), i = el('i'); i.style.width = `${p}%`; g.append(i); return g;
+}
+const percent = (w: Window) => `${Math.round(pctNow(w, Date.now())!)}%`;
+function meter() {
+  const u = workerOf(here)?.usage, now = Date.now(), box = $('meter');
+  office.sky = { five: pctNow(u?.five, now), week: pctNow(u?.week, now), night: !!exhausted(u, now) };
+  const list = ([['5 h', u?.five], ['Sem', u?.week]] as [string, Window | undefined][]).filter(x => x[1]) as [string, Window][];
+  box.hidden = !list.length;
+  box.replaceChildren(...list.flatMap(([n, w]) => [el('span', '', n), gauge(w), el('span', '', percent(w))]));
+  box.setAttribute('aria-label', `Uso. ${list.map(([n, w]) => `${n}: ${percent(w)}`).join('. ')}`);
+}
+setInterval(() => { if (!editing) meter(); }, 20000);
+function uses(u: Usage) {
+  const d = el('div', 'uses'), now = Date.now();
+  for (const [n, w] of [['5 horas', u.five], ['Semana', u.week], ...(u.models ?? []).map(m => [`Semana · ${m.name}`, m])] as [string, Window | undefined][])
+    if (w) d.append(el('span', '', n), gauge(w), el('span', '', `${percent(w)}${w.resets && w.resets > now ? ` · ↻ ${when(w.resets, now)}` : ''}`));
+  return d;
 }
 function roster() {
   const box = $('staff'), now = workerOf(here);
@@ -173,7 +200,7 @@ function roster() {
     take.append(face(w.look), info); row.append(take);
     if (!w.email) row.append(button('Iniciar sesión', 'alt', () => post({ t: 'login', worker: w.id })));
     row.append(button('Editar', 'alt', () => edit(w)));
-    box.append(row);
+    box.append(row); if (w.usage) box.append(uses(w.usage));
   }
   const btns = el('div', 'btns'); btns.append(button('+ Contratar a alguien', '', () => edit()), button('Volver', 'alt', () => staff(false)));
   box.append(btns);
@@ -309,7 +336,7 @@ function on(c: Chat, m: ToView) {
         c.director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' });
       } else if (m.status === 'stopped') { c.entry('■', 'note', m.text); c.director.clear(); c.director.push({ anim: 'idle' }); }
       else {
-        const d = el('div'); d.append(m.text); if (m.login) d.append(el('br'), button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
+        const d = el('div'); d.append(m.text); if (m.limit) d.append(el('br'), button('Continuar', 'alt', () => post({ t: 'continue', key: c.row.key }))); if (m.login) d.append(el('br'), button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
         c.entry('✗', 'bad', d); c.show('log'); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
       }
       break;
@@ -359,6 +386,7 @@ text.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) 
 $('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); post({ t: 'draft', key: here.row.key, text: '' }); post({ t: 'send', key: here.row.key, text: v }); };
 $('stop').onclick = () => here && post({ t: 'stop', key: here.row.key });
 $('new').onclick = () => post({ t: 'newchat' });
+$('meter').onclick = () => staff(!!$('staff').hidden);
 $('duty').onclick = () => staff(!!$('staff').hidden);
 $('mode').onchange = e => here && post({ t: 'mode', key: here.row.key, mode: (e.target as HTMLSelectElement).value as Mode });
 $('tab-log').onclick = () => here?.show('log');

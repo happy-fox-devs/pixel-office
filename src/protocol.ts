@@ -1,4 +1,6 @@
 /** Mensajes entre la extensión y la oficina. */
+import type { Usage } from './usage.ts';
+
 export type Anim =
   | 'idle' | 'mail' | 'readmail' | 'think' | 'search' | 'edit' | 'create' | 'terminal' | 'web'
   | 'plan' | 'phone' | 'book' | 'coffee' | 'ask' | 'success' | 'fail' | 'send' | 'generic';
@@ -33,7 +35,7 @@ export interface SessionRow { id: string; title: string; when: number }
 export interface Look { skin: string; hair: string; style: 'short' | 'long' | 'curly' | 'bun' | 'bald'; top: string; pants: string; extra: 'none' | 'glasses' | 'headphones' | 'cap' | 'beard' }
 /** Un personaje: atiende con una cuenta de Claude. `own` = tiene su propio inicio de sesión. */
 export interface Worker { id: string; name: string; look: Look; own: boolean }
-export interface WorkerRow extends Worker { email?: string }
+export interface WorkerRow extends Worker { email?: string; usage?: Usage }
 export interface ChatRow { key: string; worker: string; title: string; session?: string }
 
 /** Mensajes de un chat concreto. */
@@ -46,7 +48,7 @@ export type ToView =
   | { t: 'note'; text: string }
   | { t: 'ask'; ask: Ask }
   | { t: 'unask'; id: string }
-  | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean }
+  | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean; /** Lo cortó el límite del plan. */ limit?: boolean }
   | { t: 'mode'; mode: Mode }
   | { t: 'history'; mails: Mail[]; log: ToView[]; draft: string };
 /** Mensajes de la oficina entera. */
@@ -58,7 +60,7 @@ export type OfficeMsg =
   | { t: 'chat'; key: string; m: ToView };
 
 export type ToHost =
-  | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'file'; path: string } | { t: 'open'; id: string }
+  | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'usage' } | { t: 'continue'; key: string } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
   | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }

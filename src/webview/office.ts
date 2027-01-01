@@ -73,7 +73,35 @@ function envelope(g: G, x: number, y: number) {
 }
 
 // ───────── Habitación fija ─────────
-function room(g: G, hour: number) {
+/** Momento del día: `sun` va de 0 (amanece) a 1 (noche). */
+function windowView(g: G, sun: number) {
+  const night = sun >= 1, sky = night ? ['#1d2350', '#38407c'] : sun < 0.1 ? ['#9db8f0', '#ffd0b0'] : sun < 0.6 ? ['#8fd3ff', '#c4ebff'] : sun < 0.82 ? ['#8cc4ef', '#ffe3a3'] : ['#8b6bb5', '#ff9f6b'];
+  face(g, 'R', 0, 14, 29, 30, 26, sky[0]); face(g, 'R', 0, 14, 29, 30, 13, sky[1]);
+  // El sol sube y baja en arco; de noche sale la luna
+  const k = night ? 0.72 : sun, a = 15 + k * 24, z = 33 + Math.sin(k * Math.PI) * 16;
+  face(g, 'R', 0, a, z, 5, 5, night ? '#fff3c9' : sun > 0.82 ? '#ff7a4d' : C.yellow); if (night) face(g, 'R', 0, a, z + 2, 3, 3, sky[0]);
+  for (const [b, w, h] of [[14, 6, 8], [21, 5, 14], [27, 7, 6], [35, 4, 11], [40, 4, 7]]) face(g, 'R', 0, b, 29, w, h, night ? '#262b55' : sun > 0.82 ? '#6b4f86' : '#7ba7c7');
+  if (sun > 0.82) for (const [b, y] of [[16, 33], [23, 39], [23, 34], [37, 36], [30, 32]]) face(g, 'R', 0, b, y, 2, 2, C.yellow);
+  face(g, 'R', 0, 28, 29, 2, 26, C.woodD); face(g, 'R', 0, 14, 41, 30, 2, C.woodD);
+}
+const GLYPH: Record<string, string[]> = {
+  '0': ['###', '#.#', '#.#', '#.#', '###'], '1': ['.#.', '##.', '.#.', '.#.', '###'], '2': ['###', '..#', '###', '#..', '###'], '3': ['###', '..#', '.##', '..#', '###'], '4': ['#.#', '#.#', '###', '..#', '..#'],
+  '5': ['###', '#..', '###', '..#', '###'], '6': ['###', '#..', '###', '#.#', '###'], '7': ['###', '..#', '..#', '.#.', '.#.'], '8': ['###', '#.#', '###', '#.#', '###'], '9': ['###', '#.#', '###', '..#', '###'],
+  D: ['##.', '#.#', '#.#', '#.#', '##.'], H: ['#.#', '#.#', '###', '#.#', '#.#'], S: ['###', '#..', '###', '..#', '###'], '%': ['#.#', '..#', '.#.', '#..', '#.#'],
+};
+const heat = (p: number) => (p >= 90 ? C.red : p >= 70 ? C.yellow : C.green);
+/** Televisor con el uso del plan: arriba 5 horas, abajo la semana. */
+function tv(g: G, five: number | undefined, week: number | undefined, t: number) {
+  face(g, 'R', 0, 53, 45, 50, 19, C.dark); face(g, 'R', 0, 54, 46, 48, 17, '#141a2e');
+  const word = (s: string, a: number, z: number, c: string) => [...s].forEach((ch, n) => GLYPH[ch]?.forEach((r, j) => [...r].forEach((p, i) => { if (p === '#') face(g, 'R', 0, a + n * 4 + i, z + 4 - j, 1, 1, c); })));
+  [[five, '5H', 56], [week, '7D', 48]].forEach(([p, label, z]) => {
+    const v = p as number | undefined, y = z as number;
+    word(label as string, 56, y, '#9fb0d8'); face(g, 'R', 0, 65, y, 18, 5, '#2c3554');
+    if (v === undefined) return face(g, 'R', 0, 65 + (Math.floor(t / 200) % 15), y + 1, 3, 3, '#54618c');
+    face(g, 'R', 0, 65, y, Math.max(v > 0 ? 1 : 0, Math.round(v * 0.18)), 5, heat(v)); word(`${Math.round(v)}%`, 85, y, heat(v));
+  });
+}
+function room(g: G, sun: number) {
   rect(g, 0, 0, W, H, C.night);
   poly(g, [iso(0, ROOM, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(0, ROOM, -6)], C.edge);
   poly(g, [iso(ROOM, 0, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(ROOM, 0, -6)], '#5f3f29');
@@ -88,14 +116,8 @@ function room(g: G, hour: number) {
   face(g, 'L', 0, 0, 0, ROOM, 15, C.trimL); face(g, 'R', 0, 0, 0, ROOM, 15, C.trimR);
   face(g, 'L', 0, 0, 15, ROOM, 2, C.woodD); face(g, 'R', 0, 0, 15, ROOM, 2, C.wood);
   poly(g, [iso(-3, -3, WALL), iso(ROOM, -3, WALL), iso(ROOM, 0, WALL), iso(0, 0, WALL), iso(0, ROOM, WALL), iso(-3, ROOM, WALL)], C.edge);
-  // Ventana: el cielo sigue tu hora local
-  const day = hour >= 7 && hour < 18, dusk = (hour >= 18 && hour < 21) || (hour >= 5 && hour < 7);
-  const sky = day ? ['#8fd3ff', '#c4ebff'] : dusk ? ['#8b6bb5', '#ffb07a'] : ['#1d2350', '#38407c'];
-  face(g, 'R', 0, 12, 27, 34, 30, C.woodD); face(g, 'R', 0, 14, 29, 30, 26, sky[0]); face(g, 'R', 0, 14, 29, 30, 12, sky[1]);
-  const town = day ? '#7ba7c7' : '#262b55';
-  for (const [a, w, h] of [[14, 6, 8], [21, 5, 14], [27, 7, 6], [35, 4, 11], [40, 4, 7]]) face(g, 'R', 0, a, 29, w, h, town);
-  if (!day) for (const [a, z] of [[16, 33], [23, 39], [23, 34], [37, 36], [30, 32]]) face(g, 'R', 0, a, z, 2, 2, C.yellow);
-  face(g, 'R', 0, 28, 29, 2, 26, C.woodD); face(g, 'R', 0, 14, 41, 30, 2, C.woodD); face(g, 'R', 0, 10, 25, 38, 2, C.woodL);
+  // Ventana
+  face(g, 'R', 0, 12, 27, 34, 30, C.woodD); windowView(g, sun); face(g, 'R', 0, 10, 25, 38, 2, C.woodL);
   // Cuadro
   face(g, 'R', 0, 106, 40, 13, 17, C.woodD); face(g, 'R', 0, 107, 41, 11, 15, '#f6c48d'); face(g, 'R', 0, 107, 41, 11, 5, C.plant); face(g, 'R', 0, 112, 48, 4, 5, C.hoodie);
   // Pizarra
@@ -327,7 +349,12 @@ export class Office {
   private arrived = 0;
   private last = 0;
   private entered = -1e9;
-  private hour = -1;
+  private sunKey = -1;
+  private absent = false;
+  /** Uso del plan, que marca la hora del día. */
+  sky: { five?: number; week?: number; night: boolean } = { night: false };
+  /** Se fue a casa: no queda uso. */
+  away = false;
   private walking = false;
   private still: boolean;
   private who = '';
@@ -355,22 +382,28 @@ export class Office {
       if (shot.anim !== this.anim) this.arrived = now;
       this.shot = shot; this.anim = shot.anim; this.act = ACTS[shot.anim];
     }
-    const hour = new Date().getHours();
-    if (hour !== this.hour) { room(this.back.getContext('2d')!, hour); this.hour = hour; }
+    const h = new Date().getHours() + new Date().getMinutes() / 60;
+    // Sin límites de plan que mostrar, el día sigue la hora local.
+    const sun = this.sky.night ? 1 : this.sky.five !== undefined ? Math.min(0.99, this.sky.five / 100) : h >= 6 && h < 21 ? Math.min(0.99, (h - 6) / 15) : 1;
+    const sunKey = Math.floor(sun * 40);
+    if (sunKey !== this.sunKey) { room(this.back.getContext('2d')!, sun); this.sunKey = sunKey; }
+    if (this.absent && this.shift) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; }
+    if (this.absent && !this.away) { this.absent = false; this.pos = { ...DOOR }; this.entered = now; this.arrived = now; }
+    if (this.away && !this.absent && !this.shift) { if (this.still) this.absent = true; else this.shift = { who: this.who, look: this.look }; }
     // Caminar hasta el sitio de la animación
     const goal = this.shift ? DOOR : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
     this.walking = far > 0.5 && far > step;
     if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
     if (this.shift && !this.walking) {
       this.shift.gone ??= now;
-      if (now - this.shift.gone > 420) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; this.entered = now; this.arrived = now; }
+      if (now - this.shift.gone > 420) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; this.entered = now; this.arrived = now; this.absent = this.away; }
     }
-    const empty = !!this.shift?.gone, leaving = !!this.shift;
+    const empty = !!this.shift?.gone || this.absent, leaving = !!this.shift || this.absent;
 
     const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
     g.drawImage(this.back, 0, 0);
-    monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
-    if (leaving || now - this.entered < 500) door(g, true);
+    if (this.absent) face(g, 'R', 12, 66, 24, 28, 18, '#10121f'); else monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
+    if (!this.absent && (leaving || now - this.entered < 500)) door(g, true);
     if (!this.walking && !leaving) a.under?.(g, t);
     const sit = a.at === 'desk' && !this.walking && !leaving, desk = SPOTS.desk;
     const [fx, fy] = iso(this.pos.x, this.pos.y);
@@ -386,6 +419,14 @@ export class Office {
     if (sit && a.back) chair(g, desk.x, desk.y, 'back', true);
     if (!sit && behind) seat();
     if (!this.walking && !leaving) a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0));
+    // Luz ambiente; lo que brilla se vuelve a dibujar encima
+    const dark = sun >= 1 ? (this.absent ? 0.58 : 0.3) : 0;
+    if (dark || sun > 0.6) { g.fillStyle = dark ? `rgba(18,16,58,${dark})` : `rgba(255,120,40,${((sun - 0.6) * 0.32).toFixed(3)})`; g.fillRect(0, 0, W, H); }
+    if (dark) {
+      windowView(g, sun);
+      if (this.absent) { const [zx, zy] = iso(84, 30, 34); for (let i = 0; i < 2; i++) { const y = (now / 90 + i * 9) % 18; rect(g, zx + i * 5 + wave(now + i * 500, 1400, 2), zy - y - 8, 1, 1, '#8f95c8'); } }
+    }
+    tv(g, this.sky.five, this.sky.week, now);
     this.present();
   }
 

@@ -21,6 +21,12 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
 - **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.
 
+## Uso del plan
+- **El día es tu uso de 5 horas:** amanece en 0 %, atardece al acercarse al límite y es de noche al agotarlo. Entonces la persona se va a casa y vuelve cuando se renueva. Si se agota la semana, no vuelve hasta que se renueve la semana.
+- **Televisor y medidor:** 5 horas (5H) y semana (7D). Pulsa el medidor para ver cada cuenta y sus horas de renovación; también sale en la barra de estado.
+- Un chat cortado por el límite no se reanuda solo: aparece «Continuar». Con uso extra activo, la persona se queda trabajando de noche.
+- Se consulta al abrir, después de cada respuesta y cada 5 minutos con el panel visible; no gasta uso. Con clave de API no hay límites de plan y el día sigue tu hora local.
+
 ## Cuentas
 Cada cuenta adicional vive en su propia carpeta (`CLAUDE_CONFIG_DIR`). Comparte con la principal el historial, la memoria de los proyectos,
 las skills, los agentes, los comandos y `CLAUDE.md`. No comparte `settings.json` (reglas de permisos, hooks), plugins ni servidores MCP.

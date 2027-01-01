@@ -12,7 +12,7 @@ button.alt:hover { background: var(--vscode-button-secondaryHoverBackground); }
 
 .scene { position: relative; flex: none; background: #2a2340; text-align: center; line-height: 0; }
 .scene canvas { width: min(100%, 52vh); max-width: 680px; aspect-ratio: 272 / 206; image-rendering: pixelated; }
-#caption { position: absolute; left: 8px; bottom: 7px; max-width: calc(100% - 16px); margin: 0; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #fff8e7; color: #3a3350; border: 2px solid #3a3350; font: 600 11px/1.4 var(--mono); }
+#caption { position: absolute; left: 8px; bottom: 7px; max-width: calc(100% - 132px); margin: 0; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #fff8e7; color: #3a3350; border: 2px solid #3a3350; font: 600 11px/1.4 var(--mono); }
 #caption:empty { display: none; }
 
 .monitor { flex: none; margin: 0; background: #1d2136; color: #d5dcf0; border-bottom: 1px solid var(--line); font: 12px/1.45 var(--mono); }
@@ -93,3 +93,8 @@ input[type=text], textarea, select { padding: 5px 7px; background: var(--vscode-
 .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .field { margin: 0 0 11px; padding: 0; border: 0; } .field legend, .field > label { display: block; margin-bottom: 4px; padding: 0; color: var(--dim); } .field input[type=text] { width: 100%; }
 .opts { display: flex; flex-wrap: wrap; gap: 5px; } .opts button { padding: 3px 9px; } .opts .swatch { width: 26px; height: 24px; padding: 0; border: 1px solid #0006; } .opts button[aria-pressed=true] { outline: 2px solid var(--vscode-focusBorder, #4af); outline-offset: 1px; }
+
+#meter { position: absolute; bottom: 7px; right: 8px; display: grid; grid-template-columns: auto 34px auto; align-items: center; gap: 1px 5px; padding: 3px 7px; background: #141a2e; color: #dfe6ff; border: 2px solid #3a3350; border-radius: 0; font: 600 10px/1.35 var(--mono); text-align: left; }
+#meter:hover { background: #202947; }
+.gauge { display: block; height: 6px; background: #2c3554; overflow: hidden; } .gauge i { display: block; height: 100%; background: #6fcf7f; } .gauge.warm i { background: #ffd35a; } .gauge.hot i { background: #ef5350; }
+.uses { display: grid; grid-template-columns: auto minmax(36px, 1fr) auto; align-items: center; gap: 3px 8px; margin: 4px 6px 10px; white-space: nowrap; color: var(--dim); font-size: .92em; }

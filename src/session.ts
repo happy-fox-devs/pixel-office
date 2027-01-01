@@ -12,6 +12,8 @@ export interface SessionDeps {
   exists: (p: string) => boolean;
   currentAccount: () => string | undefined;
   sessionAccount: (id: string) => Promise<string | undefined>;
+  /** Uso del plan que acompaña a las respuestas. */
+  onLimits?: (info: unknown) => void;
 }
 
 /** Entrada de mensajes que permanece abierta mientras dura la conversación. */
@@ -34,7 +36,7 @@ const OTHER_ACCOUNT = /This session was started with[\s\S]*|[\s\S]*--allow-accou
 const LOGIN = /not logged in|please run \/login|\/login|invalid api key|authentication_failed|oauth token/i;
 const MODES: Mode[] = ['default', 'acceptEdits', 'plan'];
 
-interface Live { q: Query; inbox: Inbox; stderr: string; lastText: string; stopped: boolean; busy: boolean }
+interface Live { q: Query; inbox: Inbox; stderr: string; lastText: string; stopped: boolean; busy: boolean; limited: boolean }
 
 export class Session {
   id?: string;
@@ -92,7 +94,7 @@ export class Session {
     }
     const env: NodeJS.ProcessEnv = { ...(this.d.env?.() ?? process.env) };
     delete env.ELECTRON_RUN_AS_NODE; // El editor la define; rompería apps Electron lanzadas por Claude.
-    const live = { inbox: new Inbox(), stderr: '', lastText: '', stopped: false, busy: false } as unknown as Live;
+    const live = { inbox: new Inbox(), stderr: '', lastText: '', stopped: false, busy: false, limited: false } as unknown as Live;
     live.q = this.d.query({
       prompt: live.inbox,
       options: {
@@ -119,7 +121,7 @@ export class Session {
     this.fail([live.stderr.trim(), failure].filter(Boolean).join('\n') || 'Claude Code se cerró inesperadamente.');
   }
 
-  private fail(text: string) {
+  private fail(text: string, limit = false) {
     const other = !this.allowSwitch && text.match(OTHER_ACCOUNT)?.[0];
     if (other) {
       const epoch = this.epoch;
@@ -127,7 +129,7 @@ export class Session {
       void this.askAccount(other.trim().slice(0, 600), epoch).then(ok => { if (ok) { this.allowSwitch = true; this.approved = this.d.currentAccount(); return this.deliver(this.lastSent); } });
       return;
     }
-    this.d.emit({ t: 'done', status: 'error', text, login: LOGIN.test(text) });
+    this.d.emit({ t: 'done', status: 'error', text, login: !limit && LOGIN.test(text), limit });
   }
 
   private handle(m: SDKMessage, live: Live) {
@@ -144,8 +146,10 @@ export class Session {
         }
         if (m.subtype === 'api_retry') emit({ t: 'wait', label: 'El servicio está ocupado; reintentando' });
         break;
+      case 'rate_limit_event': this.d.onLimits?.(m.rate_limit_info); break;
       case 'assistant': {
         live.busy = true;
+        if (m.error === 'rate_limit' && m.parent_tool_use_id === null) live.limited = true;
         const helper = m.parent_tool_use_id !== null;
         for (const b of m.message.content) {
           if (b.type === 'text' && !helper && b.text.trim()) {
@@ -175,10 +179,11 @@ export class Session {
       case 'result': {
         const text = (m.subtype === 'success' ? m.result : m.errors.join('\n')) || live.lastText;
         live.lastText = '';
+        const limited = live.limited; live.limited = false;
         live.busy = !!(m.queued_turn_count);
         this.clearAsks();
         if (live.stopped) { live.stopped = false; emit({ t: 'done', status: 'stopped', text: 'Me detuve.' }); }
-        else if (m.is_error) this.fail(text || 'Algo salió mal.');
+        else if (m.is_error) this.fail(text || 'Algo salió mal.', limited);
         else { emit({ t: 'done', status: 'ok', text }); if (m.queued_turn_count) emit({ t: 'think' }); }
         break;
       }

@@ -44,3 +44,9 @@ cambio de cuenta es un **cambio de turno**.
 - **Pasar un chat a otra cuenta pregunta siempre** antes de enviar el historial, aunque no se conozca alguna de las cuentas.
 - Si el chat está trabajando, elegir a otra persona abre un chat nuevo en vez de interrumpirlo.
 - Descartado: una oficina por personaje (el usuario pidió una sola).
+
+# v0.4: el día es tu uso
+- El sol recorre la ventana según el uso de 5 horas: 0 % amanece, 100 % es de noche. Sin datos del plan (clave de API), sigue la hora local.
+- Límite de 5 h o semanal agotado → la persona se va a casa; al renovarse, vuelve. Con uso extra activo se queda haciendo horas extra.
+- Televisor y medidor: 5 h y semana, por cuenta. Datos: `get_usage` (experimental, sin coste) + `rate_limit_event` de cada respuesta.
+- Un chat cortado por el límite **no se reanuda solo**: se ofrece «Continuar», porque gasta uso y puede cambiar archivos.
