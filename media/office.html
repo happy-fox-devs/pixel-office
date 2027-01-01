@@ -27,13 +27,15 @@
   <button id="down" title="Ir a lo último" aria-label="Ir a lo último" hidden><svg viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></svg></button>
   <section id="asks" aria-live="assertive"></section>
   <form id="composer">
-    <textarea id="text" rows="1" placeholder="Escribe un correo…" aria-label="Mensaje"></textarea>
+    <div id="menu" role="listbox" aria-label="Opciones" hidden></div>
+    <div id="chips"></div>
+    <textarea id="text" rows="1" placeholder="Escribe un correo…" aria-label="Mensaje" aria-controls="menu"></textarea>
     <div class="bar">
-      <select id="mode" aria-label="Permisos">
-        <option value="default">Pregúntame antes</option>
-        <option value="acceptEdits">Ediciones sin preguntar</option>
-        <option value="plan">Solo planear</option>
-      </select>
+      <button type="button" id="plus" title="Adjuntar" aria-label="Adjuntar"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+      <button type="button" id="slash" title="Comandos y skills (/)" aria-label="Comandos y skills"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 5.2 6.2 10.8"/></svg></button>
+      <button type="button" id="model" title="Modelo y esfuerzo"></button>
+      <button type="button" id="renew" hidden></button>
+      <button type="button" id="mode" title="Modo de permisos (Mayús+Tab)"></button>
       <button type="button" id="stop" title="Detener (Esc)" aria-label="Detener" hidden><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" fill="currentColor"/></svg></button>
       <button type="submit" id="send" title="Enviar (Enter)" aria-label="Enviar"><svg viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
     </div>

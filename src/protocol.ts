@@ -3,9 +3,11 @@ import type { Usage } from './usage.ts';
 
 export type Anim =
   | 'idle' | 'mail' | 'readmail' | 'think' | 'search' | 'edit' | 'create' | 'terminal' | 'web'
-  | 'plan' | 'phone' | 'book' | 'coffee' | 'ask' | 'success' | 'fail' | 'send' | 'generic';
+  | 'plan' | 'phone' | 'book' | 'coffee' | 'ask' | 'success' | 'fail' | 'send' | 'generic'
+  // Descansos, cuando no hay trabajo
+  | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze';
 
-export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear';
+export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear' | 'game';
 export interface ScreenLine { k: '+' | '-' | ' ' | '$' | '*'; t: string }
 export interface Screen { app: ScreenApp; title: string; lines: ScreenLine[] }
 
@@ -28,14 +30,22 @@ export type Ask =
   | { id: string; kind: 'account'; detail: string };
 export type Answer = { allow: boolean; always?: boolean; answers?: Record<string, string>; feedback?: string };
 
-export type Mode = 'default' | 'acceptEdits' | 'plan';
+export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export interface Setup { /** Sin valor: el de tus ajustes de Claude Code. */ model?: string; effort?: Effort }
+export interface Catalog {
+  commands: { name: string; desc: string; hint?: string; aliases?: string[] }[];
+  models: { value: string; name: string; desc: string; id?: string; efforts: Effort[]; auto?: boolean; /** Versión anterior. */ old?: boolean }[];
+}
+/** Imagen en base64, o archivo que se menciona por su ruta. */
+export type Attachment = { name: string; media: string; data: string } | { name: string; path: string };
 export interface SessionRow { id: string; title: string; when: number }
 
 export interface Look { skin: string; hair: string; style: 'short' | 'long' | 'curly' | 'bun' | 'bald'; top: string; pants: string; extra: 'none' | 'glasses' | 'headphones' | 'cap' | 'beard' }
 /** Un personaje: atiende con una cuenta de Claude. `own` = tiene su propio inicio de sesión. */
 export interface Worker { id: string; name: string; look: Look; own: boolean }
 export interface WorkerRow extends Worker { email?: string; usage?: Usage }
-export interface ChatRow { key: string; worker: string; title: string; session?: string }
+export interface ChatRow { key: string; worker: string; title: string; session?: string; mode: Mode; setup: Setup }
 
 /** Mensajes de un chat concreto. */
 export type ToView =
@@ -54,6 +64,8 @@ export type ToView =
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean; /** Lo cortó el límite del plan. */ limit?: boolean }
   | { t: 'mode'; mode: Mode }
+  /** `running` es el modelo que respondió de verdad. */
+  | { t: 'setup'; setup: Setup; running?: string }
   | { t: 'history'; log: ToView[]; /** Cuántos eventos anteriores no se enviaron. */ more: number; draft: string };
 /** Mensajes de la oficina entera. */
 export type OfficeMsg =
@@ -61,11 +73,17 @@ export type OfficeMsg =
   | { t: 'sessions'; rows: SessionRow[] }
   | { t: 'config'; sound: boolean }
   | { t: 'demo' }
+  | { t: 'catalog'; worker: string; catalog?: Catalog }
+  | { t: 'files'; q: string; rows: string[] }
+  | { t: 'attach'; key: string; items: Attachment[] }
+  /** Archivo abierto en el editor, y si se comparte. */
+  | { t: 'open'; name?: string; on: boolean }
   | { t: 'chat'; key: string; m: ToView };
 
 export type ToHost =
   | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'usage' } | { t: 'continue'; key: string } | { t: 'all'; key: string } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
-  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'setup'; key: string; setup: Setup } | { t: 'catalog'; key: string } | { t: 'files'; q: string } | { t: 'pick'; key: string } | { t: 'drop'; key: string; uris: string[] } | { t: 'share'; on: boolean } | { t: 'terminal'; key: string; command: string }
   | { t: 'answer'; key: string; id: string; answer: Answer };

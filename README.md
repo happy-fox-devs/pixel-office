@@ -17,7 +17,11 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Conversación:** mensajes, acciones y respuestas en orden, lo nuevo abajo. Despliega una acción para ver su cambio o su salida. Los archivos se abren con un clic.
 - **Chats anteriores:** botón del reloj, arriba a la derecha, con búsqueda. Al abrir uno puedes continuarlo.
 - **Tamaño de la oficina:** arrastra el borde entre la oficina y el chat; doble clic lo restablece.
-- **Permisos:** «Pregúntame antes», «Ediciones sin preguntar» o «Solo planear». Tus reglas de Claude Code también se aplican.
+- **Cuadro de escribir:** `/` muestra comandos y skills, `@` menciona archivos, `+` adjunta; también puedes pegar o arrastrar imágenes. El nombre del modelo abre modelo y esfuerzo.
+- **Archivo abierto:** Claude sabe qué archivo o selección tienes en el editor. Pulsa su etiqueta para no compartirlo.
+- **Modos:** Manual, Aceptar ediciones, Plan y Auto; `Mayús+Tab` los cambia. Tus reglas de Claude Code también se aplican.
+- **Skills, plugins, MCP, hooks y CLAUDE.md:** los de tu Claude Code, sin configurar nada. `/plugin`, `/permissions`, `/hooks` y `/agents` se abren en la terminal. Un personaje con otra cuenta comparte skills, agentes, comandos y CLAUDE.md, pero no plugins, MCP personales ni ajustes.
+- **Descansos:** sin trabajo, el personaje alterna 12 actividades. Con «reducir movimiento» activado se queda sentado.
 - **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
 - **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.

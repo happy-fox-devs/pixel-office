@@ -7,13 +7,17 @@ import { getSessionMessages, listSessions, query } from '@anthropic-ai/claude-ag
 import { accountEmail, accountEnv, currentAccount, prepareAccount, removeAccount, sessionAccount } from './account.ts';
 import { locateClaude } from './locate.ts';
 import { cleanWorker, DEFAULT_LOOK } from './look.ts';
-import type { OfficeMsg, ToHost, ToView, Worker } from './protocol.ts';
+import { askCatalog } from './catalog.ts';
+import { findFiles, ideNote, mention, type Open } from './files.ts';
+import type { Attachment, Catalog, Mode, OfficeMsg, Setup, ToHost, ToView, Worker } from './protocol.ts';
 import { Session } from './session.ts';
+import { shortPath } from './actions.ts';
 import { toEvents } from './transcript.ts';
 import { askUsage } from './meter.ts';
 import { exhausted, fromEvent, pctNow, when, type Usage } from './usage.ts';
 
-const LEFT = 'pixelOffice.view', RIGHT = 'pixelOffice.viewRight', WORKERS = 'workers', CHATS = 'chats', USAGE = 'usage';
+const LEFT = 'pixelOffice.view', RIGHT = 'pixelOffice.viewRight', WORKERS = 'workers', CHATS = 'chats', USAGE = 'usage', CATALOG = 'catalog', SETUP = 'setup', SHARE = 'share', MODE = 'mode';
+const IMAGES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const MINUTE = 60_000, PAGE = 300;
 const config = () => vscode.workspace.getConfiguration('pixelOffice');
 const findClaude = () => locateClaude(config().get('claudePath', ''), vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath);
@@ -35,14 +39,20 @@ class Office implements vscode.WebviewViewProvider {
   private asked = new Map<string, number>();
   private resting = new Set<string>();
   private clock: NodeJS.Timeout;
+  private catalogs: Record<string, Catalog>;
+  private fresh = new Map<string, Promise<void>>();
+  private files?: { at: number; list: Promise<string[]> };
+  private share: boolean;
 
   constructor(ctx: vscode.ExtensionContext, bar: vscode.StatusBarItem) {
     this.ctx = ctx; this.bar = bar;
     this.usage = ctx.globalState.get(USAGE, {});
+    this.catalogs = ctx.workspaceState.get(CATALOG, {});
+    this.share = ctx.globalState.get(SHARE, true);
     this.workers = ctx.globalState.get<any[]>(WORKERS, []).map(cleanWorker).filter(w => w.id);
     if (!this.workers.some(w => w.id === 'main')) this.workers.unshift({ id: 'main', name: 'Claude', look: DEFAULT_LOOK, own: false });
-    const saved = ctx.workspaceState.get<{ active: number; list: { worker: string; title: string; session?: string; handed?: boolean }[] }>(CHATS);
-    for (const c of saved?.list ?? []) this.addChat(c.worker, c.session, c.title).session.handedOver = !!c.handed;
+    const saved = ctx.workspaceState.get<{ active: number; list: { worker: string; title: string; session?: string; handed?: boolean; setup?: Setup; mode?: Mode }[] }>(CHATS);
+    for (const c of saved?.list ?? []) { const s = this.addChat(c.worker, c.session, c.title).session; s.handedOver = !!c.handed; if (c.setup) s.setup = c.setup; if (c.mode) s.mode = c.mode; }
     if (!this.chats.length) this.addChat('main');
     this.active = (this.chats[saved?.active ?? 0] ?? this.chats[0]).key;
     for (const k of Object.keys(this.usage)) if (exhausted(this.usage[k], Date.now())) this.resting.add(k);
@@ -109,11 +119,46 @@ class Office implements vscode.WebviewViewProvider {
       currentAccount: () => currentAccount(env()),
       sessionAccount: id => sessionAccount(id), // El historial es común a todas las cuentas.
       onLimits: i => { const k = this.meterKey(this.worker(chat.worker)); this.saveUsage(k, fromEvent(i, this.usage[k], Date.now())); },
+      onCatalog: c => this.saveCatalog(this.meterKey(this.worker(chat.worker)), c),
       emit: m => this.fromChat(chat, m),
     });
+    chat.session.setup = { ...this.ctx.globalState.get<Setup>(SETUP, {}) };
+    chat.session.mode = this.ctx.globalState.get<Mode>(MODE, 'default');
     if (session) chat.session.reset(session);
     this.chats.push(chat);
     return chat;
+  }
+  private saveCatalog(key: string, c?: Catalog) {
+    if (c) { this.catalogs[key] = c; void this.ctx.workspaceState.update(CATALOG, this.catalogs); }
+    for (const w of this.workers) if (this.meterKey(w) === key) this.post({ t: 'catalog', worker: w.id, catalog: this.catalogs[key] });
+  }
+  /** Comandos y modelos: primero lo último conocido, y una vez por sesión se actualiza. */
+  private async catalog(w: Worker) {
+    const key = this.meterKey(w), exe = findClaude();
+    if (this.catalogs[key]) this.saveCatalog(key);
+    if (!this.fresh.has(key)) this.fresh.set(key, (async () => { const c = exe ? await askCatalog(query, exe, this.env(w), this.cwd) : undefined; if (!c) this.fresh.delete(key); this.saveCatalog(key, c); })());
+    await this.fresh.get(key);
+  }
+  /** Lo que hay abierto en el editor ahora mismo. */
+  private opened(): Open | undefined {
+    const e = vscode.window.activeTextEditor;
+    if (!e || e.document.uri.scheme !== 'file') return;
+    const s = e.selection, file = shortPath(e.document.uri.fsPath, this.cwd);
+    return s.isEmpty ? { file } : { file, from: s.start.line + 1, to: s.end.line + 1, text: e.document.getText(s).slice(0, 20000) };
+  }
+  editorChanged() {
+    const o = this.opened(), base = o && path.basename(o.file);
+    this.post({ t: 'open', on: this.share, name: o && (o.text ? `${base}:${o.from}${o.to !== o.from ? `-${o.to}` : ''}` : base) });
+  }
+  private async attach(key: string, uris: vscode.Uri[]) {
+    const items: Attachment[] = [];
+    for (const u of uris) {
+      const media = IMAGES[path.extname(u.fsPath).slice(1).toLowerCase()], name = path.basename(u.fsPath);
+      if (!media) items.push({ name, path: shortPath(u.fsPath, this.cwd).replaceAll('\\', '/') });
+      else if ((await vscode.workspace.fs.stat(u)).size > 30e6) void vscode.window.showWarningMessage(`«${name}» pesa demasiado para adjuntarla.`);
+      else items.push({ name, media, data: Buffer.from(await vscode.workspace.fs.readFile(u)).toString('base64') });
+    }
+    this.post({ t: 'attach', key, items });
   }
   private chat(key: string) { return this.chats.find(c => c.key === key); }
 
@@ -128,10 +173,10 @@ class Office implements vscode.WebviewViewProvider {
 
   /** Guarda el estado y lo refleja en el panel. */
   private sync() {
-    void this.ctx.workspaceState.update(CHATS, { active: this.chats.findIndex(c => c.key === this.active), list: this.chats.map(c => ({ worker: c.worker, title: c.title, session: c.session.id, handed: c.session.handedOver })) });
+    void this.ctx.workspaceState.update(CHATS, { active: this.chats.findIndex(c => c.key === this.active), list: this.chats.map(c => ({ worker: c.worker, title: c.title, session: c.session.id, handed: c.session.handedOver, setup: c.session.setup, mode: c.session.mode })) });
     this.post({
       t: 'office', active: this.active, workers: this.workers.map(w => ({ ...w, email: accountEmail(this.env(w)), usage: this.usage[this.meterKey(w)] })),
-      chats: this.chats.map(c => ({ key: c.key, worker: c.worker, title: c.title, session: c.session.id })),
+      chats: this.chats.map(c => ({ key: c.key, worker: c.worker, title: c.title, session: c.session.id, mode: c.session.mode, setup: c.session.setup })),
     });
     this.status();
   }
@@ -169,11 +214,13 @@ class Office implements vscode.WebviewViewProvider {
       case 'ready':
         this.ready = true;
         this.post({ t: 'config', sound: config().get('sound', true) });
-        this.sync();
+        this.sync(); this.editorChanged();
+        for (const k of Object.keys(this.catalogs)) this.saveCatalog(k);
         await Promise.all(this.chats.map(c => this.loadHistory(c)));
         this.sync();
         for (const l of this.later.splice(0)) this.post(l);
         void this.measure(MINUTE);
+        void this.catalog(this.worker(this.chat(this.active)?.worker ?? 'main'));
         return this.sendSessions();
       case 'refresh': return this.sync();
       case 'all': { const c = this.chat(m.key); return c && this.loadHistory(c, true); }
@@ -181,9 +228,36 @@ class Office implements vscode.WebviewViewProvider {
       case 'continue': { const c = this.chat(m.key); return c && this.carryOn(c); }
       case 'sessions': return this.sendSessions();
       case 'draft': { const c = this.chat(m.key); if (c) c.draft = m.text; return; }
-      case 'send': return this.chat(m.key)?.session.send(m.text);
+      case 'send': {
+        const files = m.files ?? [], images = files.flatMap(f => ('data' in f ? [f] : [])), paths = files.flatMap(f => ('path' in f ? [mention(f.path)] : []));
+        const o = this.share ? this.opened() : undefined;
+        return this.chat(m.key)?.session.send([m.text, paths.join(' ')].filter(Boolean).join('\n\n'), images, o && ideNote(o));
+      }
+      case 'setup': {
+        const c = this.chat(m.key);
+        if (!c) return;
+        await c.session.setSetup(m.setup);
+        await this.ctx.globalState.update(SETUP, c.session.setup); // Los chats nuevos empiezan con lo último elegido.
+        return this.sync();
+      }
+      case 'catalog': { const c = this.chat(m.key); return c && this.catalog(this.worker(c.worker)); }
+      case 'files': {
+        if (!this.files || Date.now() - this.files.at > 20_000) this.files = { at: Date.now(), list: Promise.resolve(vscode.workspace.findFiles('**/*', '{**/node_modules/**,**/.git/**,**/dist/**,**/.next/**,**/build/**}', 20000)).then(l => l.map(u => shortPath(u.fsPath, this.cwd).replaceAll('\\', '/'))) };
+        return this.post({ t: 'files', q: m.q, rows: findFiles(await this.files.list, m.q) });
+      }
+      case 'pick': { const u = await vscode.window.showOpenDialog({ canSelectMany: true, defaultUri: vscode.Uri.file(this.cwd), openLabel: 'Adjuntar', title: 'Adjuntar archivos o imágenes' }); return u && this.attach(m.key, u); }
+      case 'drop': return this.attach(m.key, m.uris.map(u => vscode.Uri.parse(u)).filter(u => u.scheme === 'file').slice(0, 20));
+      case 'share': this.share = m.on; await this.ctx.globalState.update(SHARE, m.on); return this.editorChanged();
+      case 'terminal': { const c = this.chat(m.key); return c && this.terminal(this.worker(c.worker), `Claude Code: ${this.worker(c.worker).name}`, m.command); }
       case 'stop': return this.chat(m.key)?.session.stop();
-      case 'mode': return this.chat(m.key)?.session.setMode(m.mode);
+      case 'mode': {
+        const c = this.chat(m.key);
+        if (!c) return;
+        await c.session.setMode(m.mode);
+        // Los chats nuevos empiezan con el último modo elegido, salvo Plan, que es para una tarea concreta.
+        if (c.session.mode !== 'plan') await this.ctx.globalState.update(MODE, c.session.mode);
+        return this.sync();
+      }
       case 'answer': return this.chat(m.key)?.session.answer(m.id, m.answer);
       case 'newchat': return this.newChat(m.worker);
       case 'focus': if (this.chat(m.key)) { this.active = m.key; this.sync(); } return;
@@ -253,15 +327,17 @@ class Office implements vscode.WebviewViewProvider {
     }
   }
 
-  private login(w: Worker) {
+  private login(w: Worker) { this.terminal(w, `Iniciar sesión: ${w.name}`, '/login'); }
+  /** Abre Claude Code en la terminal con la cuenta de esta persona. */
+  private terminal(w: Worker, name: string, command: string) {
     const exe = findClaude();
     if (!exe) return void vscode.window.showErrorMessage('No encuentro Claude Code. Instálalo o indica su ruta en `pixelOffice.claudePath`.');
     const js = /\.[cm]?js$/i.test(exe), dir = this.accountDir(w);
     // null quita la variable heredada en la terminal.
     const env = dir ? { CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: null, ANTHROPIC_AUTH_TOKEN: null, CLAUDE_CODE_OAUTH_TOKEN: null } : undefined;
-    vscode.window.createTerminal({ name: `Iniciar sesión: ${w.name}`, shellPath: js ? 'node' : exe, shellArgs: [...(js ? [exe] : []), '/login'], cwd: this.cwd, env }).show();
+    vscode.window.createTerminal({ name, shellPath: js ? 'node' : exe, shellArgs: [...(js ? [exe] : []), command], cwd: this.cwd, env }).show();
   }
-  refresh() { this.sync(); void this.measure(10_000); }
+  refresh() { this.fresh.clear(); for (const c of this.chats) void c.session.reload(); this.sync(); void this.measure(10_000); }
 
   private async sessionRows() {
     try {
@@ -309,6 +385,8 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand('pixelOffice.new', async () => { await show(); office.newChat(); }),
     vscode.commands.registerCommand('pixelOffice.stop', () => office.stop()),
     vscode.commands.registerCommand('pixelOffice.demo', async () => { await show(); office.postWhenReady({ t: 'demo' }); }),
+    vscode.window.onDidChangeActiveTextEditor(() => office.editorChanged()),
+    vscode.window.onDidChangeTextEditorSelection(() => office.editorChanged()),
     vscode.window.onDidCloseTerminal(() => office.refresh()),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('pixelOffice.sound')) office.post({ t: 'config', sound: config().get('sound', true) }); }),
   );

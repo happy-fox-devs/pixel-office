@@ -1,6 +1,7 @@
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, outputText, summarize } from './actions.ts';
-import type { Answer, Ask, Mode, ToView } from './protocol.ts';
+import { toCatalog } from './catalog.ts';
+import type { Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
 
 export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -14,14 +15,18 @@ export interface SessionDeps {
   sessionAccount: (id: string) => Promise<string | undefined>;
   /** Uso del plan que acompaña a las respuestas. */
   onLimits?: (info: unknown) => void;
+  onCatalog?: (c: Catalog) => void;
 }
+
+export interface Image { media: string; data: string }
+type Content = SDKUserMessage['message']['content'];
 
 /** Entrada de mensajes que permanece abierta mientras dura la conversación. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake?: () => void;
   private closed = false;
-  push(text: string) { this.items.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null }); this.wake?.(); }
+  push(content: Content) { this.items.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }); this.wake?.(); }
   close() { this.closed = true; this.wake?.(); }
   async *[Symbol.asyncIterator]() {
     for (;;) {
@@ -34,17 +39,19 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 
 const OTHER_ACCOUNT = /This session was started with[\s\S]*|[\s\S]*--allow-account-switch[\s\S]*/;
 const LOGIN = /not logged in|please run \/login|\/login|invalid api key|authentication_failed|oauth token/i;
-const MODES: Mode[] = ['default', 'acceptEdits', 'plan'];
+const MODES: Mode[] = ['default', 'acceptEdits', 'plan', 'auto'];
 
-interface Live { q: Query; inbox: Inbox; stderr: string; lastText: string; stopped: boolean; busy: boolean; limited: boolean }
+interface Live { q: Query; inbox: Inbox; stderr: string; lastText: string; stopped: boolean; busy: boolean; limited: boolean; known?: boolean }
 
 export class Session {
   id?: string;
   mode: Mode = 'default';
+  setup: Setup = {};
+  private running?: string;
   private live?: Live;
   private tools = new Map<string, { tool: string; input: any; denied?: boolean }>();
   private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
-  private lastSent = '';
+  private lastSent: Content = '';
   private allowSwitch = false;
   private approved?: string;
   /** El chat acaba de pasar a otra persona y aún no se ha confirmado. */
@@ -54,12 +61,18 @@ export class Session {
   private d: SessionDeps;
   constructor(d: SessionDeps) { this.d = d; }
 
-  async send(text: string) {
-    this.d.emit({ t: 'user', text });
-    await this.deliver(text);
+  /** `note` es contexto del editor: Claude lo recibe, pero no se muestra como parte del mensaje. */
+  async send(text: string, images: Image[] = [], note = '') {
+    this.d.emit({ t: 'user', text, images: images.length || undefined });
+    // Un comando solo se reconoce si el mensaje empieza por «/».
+    if (text.startsWith('/')) note = '';
+    await this.deliver(images.length || note ? [
+      ...images.map(i => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.media as 'image/png', data: i.data } })),
+      ...(note ? [{ type: 'text' as const, text: note }] : []), ...(text ? [{ type: 'text' as const, text }] : []),
+    ] : text);
   }
 
-  private async deliver(text: string) {
+  private async deliver(text: Content) {
     const epoch = this.epoch;
     this.lastSent = text;
     if (this.id) {
@@ -98,7 +111,7 @@ export class Session {
     live.q = this.d.query({
       prompt: live.inbox,
       options: {
-        cwd: this.d.cwd, env, pathToClaudeCodeExecutable: exe, resume: this.id, permissionMode: this.mode,
+        cwd: this.d.cwd, env, pathToClaudeCodeExecutable: exe, resume: this.id, permissionMode: this.mode, model: this.setup.model, effort: this.setup.effort,
         systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], includePartialMessages: true,
         stderr: s => { live.stderr = (live.stderr + s).slice(-4000); },
         canUseTool: this.canUseTool,
@@ -136,7 +149,11 @@ export class Session {
     const { emit, cwd, exists } = this.d;
     switch (m.type) {
       case 'system':
-        if (m.subtype === 'init') this.id = m.session_id;
+        if (m.subtype === 'init') {
+          this.id = m.session_id;
+          if (m.model && m.model !== this.running) { this.running = m.model; emit({ t: 'setup', setup: this.setup, running: m.model }); }
+          if (!live.known) { live.known = true; void this.catalog(live); }
+        }
         if (m.subtype === 'status') {
           if (m.status === 'compacting') emit({ t: 'wait', label: 'Ordenando la memoria de la conversación' });
           else if (m.status === 'requesting') emit({ t: 'think' });
@@ -243,6 +260,7 @@ export class Session {
   /** Repite lo que está en curso, por si el panel se volvió a crear. */
   replay() {
     this.d.emit({ t: 'mode', mode: this.mode });
+    this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
   }
@@ -262,8 +280,28 @@ export class Session {
     if (!MODES.includes(mode)) return;
     const before = this.mode;
     this.mode = mode;
-    try { await this.live?.q.setPermissionMode(mode); } catch { this.mode = before; }
+    try { await this.live?.q.setPermissionMode(mode); } catch { this.mode = before; this.d.emit({ t: 'mark', text: 'Tu cuenta o este modelo no permite ese modo' }); }
     this.d.emit({ t: 'mode', mode: this.mode });
+  }
+
+  /** Cambia modelo y esfuerzo, también a mitad de una conversación. */
+  async setSetup(next: Setup) {
+    const before = this.setup, q = this.live?.q;
+    this.setup = next;
+    try {
+      if (q && next.model !== before.model) { await q.setModel(next.model); this.running = undefined; }
+      if (q && next.effort !== before.effort) await q.applyFlagSettings({ effortLevel: next.effort ?? null });
+    } catch { this.setup = before; this.d.emit({ t: 'mark', text: 'No se pudo cambiar el modelo' }); }
+    this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
+  }
+  private async catalog(live: Live) {
+    try { const [i, commands] = [await live.q.initializationResult(), await live.q.supportedCommands()]; this.d.onCatalog?.(toCatalog({ ...i, commands })); } catch { /* queda el anterior */ }
+  }
+  /** Recoge plugins y skills que se acaban de instalar, sin perder la conversación. */
+  async reload() {
+    const live = this.live;
+    if (!live || live.busy) return;
+    try { await live.q.reloadPlugins(); await this.catalog(live); } catch { /* se verán al abrir otro chat */ }
   }
 
   /** Empieza de cero, o deja lista una conversación anterior para continuarla. */

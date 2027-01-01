@@ -56,6 +56,8 @@ const ICONS: Record<string, string[]> = {
   heart: ['.#.#.', '#####', '#####', '.###.', '..#..'],
   cross: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
   code: ['..#.#..', '.#...#.', '#.....#', '.#...#.', '..#.#..'],
+  note: ['..###', '..#.#', '..#..', '###..', '###..'],
+  pad: ['.#####.', '#.###.#', '#######', '##...##'],
   globe: ['.###.', '#.#.#', '#####', '#.#.#', '.###.'],
 };
 function icon(g: G, name: string, x: number, y: number, c: string) { ICONS[name].forEach((r, j) => [...r].forEach((p, i) => p === '#' && rect(g, x + i, y + j, 1, 1, c))); }
@@ -174,6 +176,11 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
     case 'folder': { s(0, 0, 28, 18, '#9fc6ea'); s(3, 3, 13, 10, '#d9a93a'); s(3, 12, 6, 2, '#d9a93a'); s(3, 3, 13, 8, C.yellow); const n = Math.min(1, t / 900); s(22 - n * 2, 4 + (1 - n) * 7, 6, 8, C.paper); s(23 - n * 2, 9 + (1 - n) * 7, 3, 1, C.metal); break; }
     case 'terminal': s(0, 0, 28, 18, '#14181f'); for (let i = 0; i < 5; i++) if (i <= beat % 7) s(2, 14 - i * 3, 5 + ((i * 11 + (beat / 7 | 0) * 5) % 18), 1.4, i ? C.green : C.yellow); break;
     case 'browser': s(0, 0, 28, 18, C.paper); s(0, 14, 28, 4, '#c9d6e4'); s(6, 15, 18, 2, '#fff'); s(8, 3, 11, 9, C.blue); s(10 + (beat % 4), 5, 4, 5, C.green); break;
+    case 'game': {
+      s(0, 0, 28, 18, '#101433'); for (let i = 0; i < 7; i++) s((i * 9 + 3) % 27, 17 - ((t / 90 + i * 5) % 17), 1, 1, '#8f95c8');
+      const ship = 12 + wave(t, 1900, 9); s(ship, 1, 4, 2, C.green); s(ship + 1.5, 3, 1, 1, C.green); s(ship + 1.5, 4 + ((t / 35) % 11), 1, 2, C.yellow);
+      for (let i = 0; i < 4; i++) s(3 + i * 6 + wave(t, 2600, 2), 13 - (beat % 8) * 0.3, 3, 2, i % 2 ? C.red : C.hoodieL); break;
+    }
     case 'board': case 'files': case 'phone': case 'book': case 'gear': s(0, 0, 28, 18, '#3a4066'); s(11 + (beat % 3), 7, 4, 4, C.metalL); break;
     default: s(0, 0, 28, 18, '#3c7872'); s(3, 11, 4, 4, C.yellow); s(3, 5, 4, 4, C.paper); s(0, 0, 28, 2, C.dark);
   }
@@ -183,7 +190,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
 interface Pose {
   /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
   near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
-  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza';
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
@@ -207,6 +214,11 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
     if (p.hold === 'paper') { R(hx - 2, yy - 8, 9, 10, C.ink); R(hx - 1, yy - 7, 7, 8, C.paper); R(hx, yy - 5, 5, 1, C.metal); R(hx, yy - 3, 4, 1, C.metal); }
     if (p.hold === 'cup') { R(hx - 1, yy - 4, 5, 6, C.blue); R(hx + 4, yy - 3, 1, 3, C.blue); R(hx, yy - 5, 3, 1, '#4a2c20'); }
     if (p.hold === 'phone') { R(hx, yy - 5, 3, 9, '#8d3329'); R(hx - 1, yy - 5, 2, 3, C.red); R(hx - 1, yy + 1, 2, 3, C.red); }
+    if (p.hold === 'cig') { R(hx + 1, yy - 2, 4, 1, C.paper); R(hx + 5, yy - 2, 1, 1, C.red); }
+    if (p.hold === 'mobile') { R(hx - 2, yy - 6, 5, 8, C.ink); R(hx - 1, yy - 5, 3, 6, C.blue); }
+    if (p.hold === 'pizza') { for (let i = 0; i < 4; i++) R(hx - 1 + i, yy - 5 + i, 7 - i * 2, 1, i ? C.yellow : '#b9743a'); R(hx + 1, yy - 4, 1, 1, C.red); R(hx + 3, yy - 3, 1, 1, C.red); }
+    if (p.hold === 'can') { R(hx, yy - 3, 8, 7, C.metalD); R(hx + 1, yy - 3, 6, 6, C.green); R(hx + 8, yy - 1, 3, 1, C.metalD); R(hx + 10, yy - 2, 2, 1, C.metalD); R(hx + 2, yy - 5, 4, 1, C.metalD); }
+    if (p.hold === 'guitar') { R(-7, -17 + y, 11, 9, C.woodD); R(-6, -16 + y, 9, 7, '#d98b4a'); R(-3, -14 + y, 3, 3, C.ink); for (let i = 0; i < 11; i++) R(3 + i, -14 - Math.floor(i * 0.6) + y, 2, 2, C.woodD); R(13, -22 + y, 4, 3, C.ink); }
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
     if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
   };
@@ -269,8 +281,8 @@ function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolea
 }
 
 // ───────── Animaciones ─────────
-type Spot = 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug';
-const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 } };
+type Spot = 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug' | 'window' | 'plant';
+const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 }, window: { x: 40, y: 20 }, plant: { x: 36, y: 108 } };
 const DOOR = { x: 5, y: 50 };
 interface Act {
   at: Spot; back?: boolean; flip?: boolean; app?: ScreenApp;
@@ -333,6 +345,40 @@ export const ACTS: Record<Anim, Act> = {
   send: {
     at: 'desk', back: true, app: 'mail', pose: t => (t < 800 ? typing(t, 120) : { near: [13, -26], far: [-8, -13] }),
     fx: (g, t) => { if (t < 800) return; const k = Math.min(1, (t - 800) / 800), [ax, ay] = iso(80, 12, 46), [bx, by] = iso(30, 0, 42); if (k < 1) envelope(g, ax + (bx - ax) * k, ay + (by - ay) * k - Math.sin(k * Math.PI) * 18); },
+  },
+  // ── Descansos ──
+  smoke: {
+    at: 'window', pose: t => (t % 3600 < 1300 ? { near: [5, -23], far: [-7, -12], hold: 'cig', eyes: 'closed' } : { near: [10, -15], far: [-7, -12], hold: 'cig', eyes: blink(t), mouth: t % 3600 < 2100 ? 'open' : 'flat' }),
+    fx: (g, t, x, y) => { const c = t % 3600, out = c > 1300 ? (c - 1300) / 2300 : -1; if (out >= 0) for (let i = 0; i < 5; i++) { const k = out - i * 0.07; if (k > 0 && k < 0.8) { const r = 1 + k * 4; rect(g, x + 7 + k * 22 + i, y + 12 - k * 34 + wave(t + i * 260, 1100, 2), r, r, k > 0.5 ? 'rgba(130,126,156,.4)' : 'rgba(130,126,156,.75)'); } }
+      if (c > 1300) for (let i = 0; i < 3; i++) rect(g, x + 15 + wave(t + i * 300, 900, 1), y + 23 - ((t / 110 + i * 4) % 12), 1, 1, '#8a86a4'); },
+  },
+  game: { at: 'desk', back: true, app: 'game', pose: t => ({ ...typing(t, 90), bob: wave(t, 1500) > 0.6 ? 1 : 0 }), fx: (g, t, x, y) => bubble(g, x - 10, y, 'pad', C.jeans) },
+  ball: {
+    at: 'rug', pose: t => { const up = Math.abs(Math.sin(t / 420)); return { near: [10, -17 - (1 - up) * 5], far: [-8, -14], eyes: up > 0.6 ? 'up' : 'open', mouth: 'smile' }; },
+    fx: (g, t, x, y) => { const by = y + 13 - Math.abs(Math.sin(t / 420)) * 26, bx = x + 12; rect(g, bx - 4, by - 3, 9, 7, C.ink); rect(g, bx - 3, by - 4, 7, 9, C.ink); rect(g, bx - 3, by - 3, 7, 7, '#f08a3c'); rect(g, bx, by - 3, 1, 7, '#a8501f'); rect(g, bx - 3, by, 7, 1, '#a8501f'); rect(g, bx - 2, by - 2, 1, 1, '#ffc48a'); },
+  },
+  water: {
+    at: 'plant', flip: true, pose: t => ({ near: [11, -25 + wave(t, 1400, 1)], far: [-7, -12], hold: 'can', eyes: blink(t), mouth: 'smile' }),
+    fx: (g, t, x, y) => { for (let i = 0; i < 5; i++) { const k = (t / 480 + i / 5) % 1; rect(g, x - 23 - k * 4, y + 15 + k * k * 12, 1, 2, C.blue); } },
+  },
+  nap: {
+    at: 'desk', pose: t => ({ near: [6, -13], far: [-5, -13], eyes: 'closed', bob: wave(t, 3200) > 0 ? 1 : 2, mouth: wave(t, 3200) > 0 ? 'open' : 'flat' }),
+    fx: (g, t, x, y) => { for (let i = 0; i < 3; i++) { const k = (t / 2600 + i / 3) % 1, s = k > 0.55 ? 2 : 1, zx = x - 10 - k * 15, zy = y + 6 - k * 20; for (const [a, b] of [[0, 0], [1, 0], [2, 0], [1, 1], [0, 2], [1, 2], [2, 2]]) rect(g, zx + a * s, zy + b * s, s, s, C.ink); } },
+  },
+  scroll: { at: 'desk', pose: t => ({ near: [5 + (t % 900 < 160 ? 1 : 0), -18], far: [-4, -15], hold: 'mobile', eyes: t % 2400 < 1900 ? 'closed' : 'happy', mouth: 'smile' }), fx: (g, t, x, y) => { const k = (t % 1800) / 1800; if (k < 0.7) icon(g, 'heart', x + 8 + Math.round(wave(t, 700, 1)), Math.round(y + 12 - k * 20), C.red); } },
+  dance: {
+    at: 'rug', pose: t => { const b = Math.floor(t / 300) % 4; return { near: [[11, -34], [12, -22], [9, -14], [12, -26]][b] as Pt, far: [[-9, -14], [-12, -26], [-11, -34], [-12, -22]][b] as Pt, lift: t % 300 < 150 ? 2 : 0, bob: t % 300 < 150 ? 0 : 1, eyes: 'happy', mouth: 'smile' }; },
+    fx: (g, t, x, y) => { for (let i = 0; i < 2; i++) { const k = (t / 1700 + i / 2) % 1; icon(g, 'note', Math.round(x + (i ? 12 : -18) + wave(t + i * 400, 800, 2)), Math.round(y + 6 - k * 20), i ? C.jeans : C.hoodieD); } },
+  },
+  stretch: { at: 'rug', pose: t => { const k = (Math.sin(t / 620) + 1) / 2; return { near: [10 + Math.sin(k * Math.PI) * 5, -12 - k * 28], far: [-10 - Math.sin(k * Math.PI) * 5, -12 - k * 28], eyes: 'closed', mouth: k > 0.7 ? 'open' : 'smile', lift: k > 0.85 ? 1 : 0 }; } },
+  guitar: {
+    at: 'rug', pose: t => ({ near: [0, -12 + wave(t, 360, 2)], far: [-8, -14], hold: 'guitar', eyes: t % 2600 < 1700 ? 'closed' : 'happy', mouth: Math.floor(t / 420) % 3 ? 'smile' : 'open', bob: Math.floor(t / 360) % 2 }),
+    fx: (g, t, x, y) => { const k = (t / 1500) % 1; icon(g, 'note', Math.round(x + 14 + wave(t, 800, 2)), Math.round(y + 10 - k * 20), C.jeans); },
+  },
+  pizza: { at: 'desk', pose: t => (t % 2400 < 1000 ? { near: [6, -22], far: [-7, -12], hold: 'pizza', eyes: 'happy', mouth: 'open' } : { near: [9, -14], far: [-7, -12], hold: 'pizza', eyes: blink(t), mouth: Math.floor(t / 160) % 2 ? 'flat' : 'smile' }) },
+  gaze: {
+    at: 'window', back: true, pose: t => ({ near: [7, -12], far: [-7, -12], bob: wave(t, 3000) > 0 ? 0 : 1 }),
+    under: (g, t) => { const a = 15 + ((t / 90) % 40), flap = Math.floor(t / 170) % 2; if (a < 42) { face(g, 'R', 0, a, 50, 1, 1, C.ink); face(g, 'R', 0, a - 1, 50 + flap, 1, 1, C.ink); face(g, 'R', 0, a + 1, 50 + flap, 1, 1, C.ink); } },
   },
   generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
 };

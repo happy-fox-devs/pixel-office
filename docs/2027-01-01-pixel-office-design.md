@@ -57,3 +57,9 @@ cambio de cuenta es un **cambio de turno**.
 - Chats anteriores: botón de historial con búsqueda. Al retomar se reconstruyen también las acciones.
 - Los mensajes internos de Claude Code no se muestran como si los hubiera escrito el usuario.
 - La escena se puede redimensionar con un tirador.
+
+# v0.6: funciones del chat oficial y descansos
+- Comandos, skills y modelos salen del propio Claude Code (`src/catalog.ts`); la consulta no ejecuta hooks ni arranca MCP.
+- Adjuntos: imágenes reducidas a 2000 px; el resto se menciona por ruta. El archivo abierto viaja con las etiquetas `ide_*` y se oculta en el historial.
+- Sin voz: un panel web del editor no tiene acceso al micrófono.
+- Descansos en `src/webview/breaks.ts`: 8 s sentado, 14 s de actividad, sin repetir hasta agotar la lista. Cualquier mensaje los corta.

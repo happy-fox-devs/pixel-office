@@ -143,7 +143,7 @@ test('cambio de turno: rechazar deja la pregunta pendiente para el próximo env�
 test('repetir estado: ocupado y preguntas pendientes', async () => {
   const r = rig(async function* (_t, o) { yield init; await o.canUseTool('Bash', { command: 'x' }, { signal: new AbortController().signal, toolUseID: 't' }); yield ok('ok'); });
   await r.s.send('x'); await tickle(); r.out.length = 0; r.s.replay();
-  assert.deepEqual(r.kinds(), ['mode', 'think', 'ask']); assert.equal(r.s.busy, true);
+  assert.deepEqual(r.kinds(), ['mode', 'setup', 'think', 'ask']); assert.equal(r.s.busy, true);
 });
 test('cuentas propias: aisladas, con historial común que sobrevive al borrarlas', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'po-')), main = path.join(root, 'main'), dir = path.join(root, 'acc/a');
@@ -167,4 +167,21 @@ test('límite del plan: avisa del uso y marca el chat como cortado', async () =>
   }, { onLimits: i => seen.push(i) });
   await r.s.send('a'); await tickle(); assert.equal(r.last('done').limit, true); assert.equal(seen.length, 1);
   await r.s.send('b'); await tickle(); assert.equal(r.last('done').limit, false);
+});
+
+test('adjuntos y contexto del editor; un comando va sin contexto', async () => {
+  const got: any[] = []; const r = rig(async function* (c) { got.push(c); yield ok('x'); });
+  await r.s.send('mira', [{ media: 'image/png', data: 'AA' }], '<ide_opened_file>a.ts</ide_opened_file>'); await tickle();
+  assert.deepEqual(got[0].map((b: any) => b.type), ['image', 'text', 'text']); assert.equal(got[0][2].text, 'mira');
+  assert.deepEqual(r.out[0], { t: 'user', text: 'mira', images: 1 });
+  await r.s.send('/compact', [], 'nota'); await tickle(); assert.equal(got[1], '/compact');
+});
+test('modelo y esfuerzo: al empezar y en marcha; si falla, vuelve al anterior', async () => {
+  const calls: any[] = []; let bad = false;
+  const r = rig(async function* () { yield { ...init, model: 'm-1' }; yield ok('x'); });
+  const q0 = (r.s as any).d.query; (r.s as any).d.query = (p: any) => Object.assign(q0(p), { setModel: async (m: any) => { if (bad) throw 1; calls.push(['m', m]); }, applyFlagSettings: async (f: any) => { calls.push(f); } });
+  await r.s.setSetup({ model: 'opus', effort: 'low' }); assert.equal(calls.length, 0);
+  await r.s.send('a'); await tickle(); assert.equal(r.runs[0].model, 'opus'); assert.equal(r.runs[0].effort, 'low'); assert.equal(r.last('setup').running, 'm-1');
+  await r.s.setSetup({ model: 'haiku' }); assert.deepEqual(calls, [['m', 'haiku'], { effortLevel: null }]);
+  bad = true; await r.s.setSetup({ model: 'zzz' }); assert.equal(r.s.setup.model, 'haiku');
 });
