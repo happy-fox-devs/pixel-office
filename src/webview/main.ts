@@ -1,11 +1,11 @@
 import MarkdownIt from 'markdown-it';
-import type { Ask, Answer, Anim, ChatRow, Look, Mail, Mode, OfficeMsg, Screen, ToHost, ToView, WorkerRow } from '../protocol.ts';
+import type { Ask, Answer, Anim, ChatRow, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
 import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import { Director, type Shot } from './director.ts';
 import { ACTS, Office, portrait } from './office.ts';
 
-declare function acquireVsCodeApi(): { postMessage(m: ToHost): void };
+declare function acquireVsCodeApi(): { postMessage(m: ToHost): void; getState(): any; setState(s: any): void };
 const api = acquireVsCodeApi();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** Crea un elemento; el texto siempre entra como texto, nunca como HTML. */
@@ -26,13 +26,6 @@ let shown: Shot | undefined, lastFrame = 0;
 function code(lines: Screen['lines'], box: HTMLElement) {
   box.replaceChildren(...lines.map(l => el('div', { '+': 'add', '-': 'del', $: 'cmd', '*': 'hot', ' ': '' }[l.k], `${l.k === ' ' ? '' : l.k === '*' ? '› ' : l.k + ' '}${l.t}` || ' ')));
 }
-function present(s: Shot) {
-  shown = s;
-  const on = !!s.screen?.lines.length;
-  if (on) { $('mtitle').textContent = s.screen!.title; code(s.screen!.lines, $('mbody')); $('mbody').className = 'code'; }
-  // El monitor conserva lo último que mostró mientras piensa, para que el panel no salte.
-  if (on || s.anim === 'idle' || s.anim === 'ask') $('monitor').hidden = !on;
-}
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (now - lastFrame < 62) return; // ~15 fps: aire retro y poca CPU
@@ -46,7 +39,7 @@ function frame(now: number) {
     if (i >= demo.list.length) demo = undefined;
     else shot = shown?.anim === demo.list[i] && shown.label?.startsWith(`${i + 1}/`) ? shown : { anim: demo.list[i], label: `${i + 1}/${demo.list.length} · ${CAPTION[demo.list[i]] || 'Esperando'}` };
   }
-  if (shot !== shown) present(shot);
+  shown = shot;
   const rest = resting(here);
   office.away = !!rest && !editing && !demo;
   const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : shot.label ?? CAPTION[shot.anim];
@@ -71,65 +64,96 @@ function chime(...notes: number[]) {
 }
 
 // ───────── Chats ─────────
-const main = document.querySelector('main')!;
+const main = $('log');
 const post = (m: ToHost) => api.postMessage(m);
+const atEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight < 60;
+const toEnd = () => { main.scrollTop = main.scrollHeight; $('down').hidden = true; };
+main.addEventListener('scroll', () => { $('down').hidden = atEnd(); });
+
+/** Respuesta en Markdown, con botón para copiar en cada bloque de código. */
+function letter(box: HTMLElement, text: string) {
+  box.innerHTML = md.render(text);
+  for (const pre of box.querySelectorAll('pre')) {
+    const code = pre.textContent ?? '';
+    pre.append(button('Copiar', 'copy alt', () => { void navigator.clipboard.writeText(code).then(() => { const b = pre.querySelector('.copy')!; b.textContent = 'Copiado'; setTimeout(() => { b.textContent = 'Copiar'; }, 1200); }); }));
+  }
+}
+
 /** Todo lo que pertenece a un chat; solo uno está a la vista. */
 class Chat {
   director = new Director();
-  log = el('ol'); mailBox = el('div'); askBox = el('div');
-  rows = new Map<string, HTMLLIElement>(); asks = new Map<string, HTMLElement>();
-  mails: Mail[] = []; busy = false; unread = false; tab: 'log' | 'mail' = 'log'; draft = ''; mode: Mode = 'default';
+  talk = el('div', 'talk'); askBox = el('div');
+  rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
+  busy = false; unread = false; draft = ''; mode: Mode = 'default'; top?: number;
   row: ChatRow;
-  constructor(row: ChatRow) { this.row = row; this.clear(); this.renderMails(); }
-  clear() { this.rows.clear(); this.log.replaceChildren(el('li', 'empty', 'La oficina está lista. Escribe un correo y mira cómo se trabaja en él.')); }
+  private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
+  private live?: { box: HTMLElement; text: string; timer?: number };
+  constructor(row: ChatRow) { this.row = row; this.wait.append(el('i'), this.waitText); this.wait.setAttribute('role', 'status'); this.clear(); }
 
-  entry(icon: string, cls: string, content: string | HTMLElement): HTMLLIElement {
-    this.log.querySelector('.empty')?.remove();
-    const li = el('li', cls); li.dataset.i = icon;
-    const d = el('div'); d.append(content); li.append(d);
-    const live = this === here && this.tab === 'log', stick = main.scrollHeight - main.scrollTop - main.clientHeight < 40;
-    this.log.append(li);
-    while (this.log.childElementCount > 500) this.log.firstElementChild!.remove();
-    if (live && stick) main.scrollTop = main.scrollHeight;
-    return li;
+  clear() {
+    this.rows.clear(); this.live = undefined;
+    const w = workerOf(this), hi = el('div', 'hello');
+    if (w) hi.append(face(w.look), el('b', '', `${w.name} espera tu correo`)); hi.append('Pide un cambio, una revisión o pregunta por tu proyecto.');
+    this.talk.replaceChildren(hi);
   }
-  renderMails() {
-    const box = this.mailBox;
-    box.replaceChildren();
-    if (!this.mails.length) box.append(el('div', 'empty', 'Aquí llegarán las respuestas.'));
-    [...this.mails].reverse().forEach((m, i) => {
-      const d = el('details', m.from), s = el('summary'), body = el('div', 'letter');
-      s.append(el('b', '', m.from === 'me' ? 'Tú' : 'Respuesta'), m.text.replace(/[#*`>_]/g, '').slice(0, 120));
-      d.append(s, body);
-      const fill = () => { if (!body.childNodes.length) body.innerHTML = md.render(m.text); };
-      d.ontoggle = () => d.open && fill();
-      if (i === 0) { d.open = true; fill(); }
-      box.append(d);
-    });
+  /** Añade algo al final; si estabas abajo, te mantiene abajo. */
+  add<T extends HTMLElement>(node: T, follow = false): T {
+    const stick = this === here && (follow || atEnd());
+    this.talk.querySelector('.hello')?.remove();
+    this.talk.append(node);
+    if (this.busy) this.talk.append(this.wait);
+    if (stick) toEnd();
+    return node;
   }
-  show(tab: 'log' | 'mail') { this.tab = tab; if (this === here) paint(); }
+  step(cls: string, content: string | HTMLElement) { const d = el('div', `step ${cls}`), h = el('div', 'head'); h.append(content); d.append(h); return this.add(d); }
+  said(text: string, images = 0) {
+    const d = el('div', 'said', text);
+    if (images) d.append(el('small', '', images > 1 ? `${images} imágenes` : 'Imagen adjunta'));
+    if (text.length > 900 || text.split('\n').length > 12) { d.classList.add('long'); d.title = 'Mostrar completo'; d.onclick = () => { d.classList.remove('long'); d.title = ''; d.onclick = null; }; }
+    this.add(d, true);
+  }
+  /** La respuesta va apareciendo; se redibuja unas 12 veces por segundo como mucho. */
+  delta(text: string) {
+    if (!this.live) { const d = el('div', 'step run'), box = el('div', 'letter'); d.append(box); this.live = { box, text: '' }; this.add(d); }
+    const l = this.live; l.text += text;
+    l.timer ??= window.setTimeout(() => { l.timer = undefined; const stick = this === here && atEnd(); letter(l.box, l.text); if (stick) toEnd(); }, 80);
+  }
+  text(text: string) {
+    const l = this.live; this.live = undefined;
+    if (l) { clearTimeout(l.timer); const stick = this === here && atEnd(); letter(l.box, text); l.box.parentElement!.className = 'step'; if (stick) toEnd(); return; }
+    const d = el('div', 'step'), box = el('div', 'letter'); letter(box, text); d.append(box); this.add(d);
+  }
+  working(on: boolean) {
+    if (on === this.busy) return;
+    this.busy = on;
+    if (on) { this.since = Date.now(); this.tick(); const stick = this === here && atEnd(); this.talk.append(this.wait); if (stick) toEnd(); }
+    else { this.wait.remove(); if (this.live) { clearTimeout(this.live.timer); letter(this.live.box, this.live.text); this.live.box.parentElement!.className = 'step'; this.live = undefined; } }
+  }
+  tick() {
+    if (!this.busy) return;
+    const s = Math.round((Date.now() - this.since) / 1000), what = this.asks.size ? 'Esperando tu respuesta' : this.live ? 'Escribiendo' : this.rows.size ? 'Trabajando' : 'Pensando';
+    this.waitText.textContent = `${what}…${s > 2 ? ` ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`}` : ''}`;
+  }
 }
+setInterval(() => here?.tick(), 1000);
 const chats = new Map<string, Chat>();
 let here: Chat | undefined, workers: WorkerRow[] = [];
 const workerOf = (c?: Chat) => workers.find(w => w.id === c?.row.worker) ?? workers[0];
 
-/** Coloca en pantalla la pestaña activa del chat actual. */
 function paint() {
   if (!here) return;
-  for (const t of ['log', 'mail'] as const) { $(t).hidden = t !== here.tab; $(`tab-${t}`).setAttribute('aria-selected', String(t === here.tab)); }
-  if (here.tab === 'mail') here.unread = false;
-  main.scrollTop = here.tab === 'mail' ? 0 : main.scrollHeight;
-  $('stop').hidden = !here.busy;
-  $<HTMLSelectElement>('mode').value = here.mode;
+  here.unread = false;
+  buttons(); $<HTMLSelectElement>('mode').value = here.mode;
   strip();
 }
+function buttons() { $('stop').hidden = !here?.busy; $<HTMLButtonElement>('send').disabled = !text.value.trim(); $('send').hidden = !!here?.busy && !text.value.trim(); }
 function enter(c: Chat) {
   if (here === c) return;
-  if (here) here.draft = text.value;
+  if (here) { here.draft = text.value; here.top = atEnd() ? undefined : main.scrollTop; }
   here = c; demo = undefined;
-  $('log').replaceChildren(c.log); $('mails').replaceChildren(c.mailBox); $('asks').replaceChildren(c.askBox);
+  main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
   text.value = c.draft; grow();
-  $('monitor').hidden = true; shown = undefined;
+  c.tick(); if (c.top === undefined) toEnd(); else main.scrollTop = c.top;
   paint();
 }
 const faces = new Map<string, HTMLCanvasElement>();
@@ -160,7 +184,7 @@ function strip() {
 // ───────── Turnos ─────────
 let editing = false;
 function staff(open: boolean) {
-  editing = false; $('staff').hidden = !open; $('desk').hidden = open; $('duty').setAttribute('aria-expanded', String(open));
+  editing = false; $('staff').hidden = !open; $('desk').hidden = open; if (!open) requestAnimationFrame(() => { if (here?.top === undefined) toEnd(); }); $('duty').setAttribute('aria-expanded', String(open));
   duty();
   if (!open) return;
   post({ t: 'refresh' }); post({ t: 'usage' });
@@ -304,59 +328,98 @@ function on(c: Chat, m: ToView) {
   switch (m.t) {
     case 'mode': c.mode = m.mode; break;
     case 'user':
-      c.busy = true; c.show('log'); c.entry('✉', 'me', m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text);
-      c.mails.push({ from: 'me', text: m.text }); c.renderMails(); chime(880, 1175);
+      c.said(m.text, m.images); c.working(true); chime(880, 1175);
       c.director.push({ anim: 'mail', screen: mailScreen(m.text, 'Correo nuevo') }, { anim: 'readmail', screen: mailScreen(m.text, 'De: tú') });
       break;
-    case 'think': c.busy = true; c.director.push({ anim: 'think' }); break;
-    case 'wait': c.entry('☕', 'note', m.label); c.director.push({ anim: 'coffee', label: m.label }); break;
-    case 'note': c.entry('“', 'note', m.text); break;
+    case 'think': c.working(true); c.director.push({ anim: 'think' }); break;
+    case 'wait': c.add(el('div', 'mark', m.label)); c.director.push({ anim: 'coffee', label: m.label }); break;
+    case 'mark': c.add(el('div', 'mark', m.text)); break;
+    case 'delta': c.delta(m.text); return;
+    case 'text': c.text(m.text); break;
     case 'action': {
-      const a = m.action, d = el('div');
-      d.append(a.path ? button(a.label, 'link', () => api.postMessage({ t: 'file', path: a.path! })) : a.label);
-      if (a.missing) { const s = el('span', 'missing', `sin animación: ${a.screen.title}`); s.title = 'Puedes pedir una animación para esta acción'; d.append(s); }
-      c.rows.set(a.id, c.entry('…', a.helper ? 'helper' : '', d));
+      const a = m.action, d = el('span'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');
+      d.append(el('b', '', verb), ' ', a.path ? button(what, 'link', () => post({ t: 'file', path: a.path! })) : what);
+      if (a.missing) { const s = el('span', 'missing', 'sin animación'); s.title = `Puedes pedir una animación para: ${a.screen.title}`; d.append(s); }
+      const li = c.step(`run${a.helper ? ' helper' : ''}`, d); c.rows.set(a.id, li);
+      if (a.screen.lines.length) {
+        const box = el('details'), body = el('div', 'code'), diff = a.screen.app === 'editor' || a.screen.app === 'folder';
+        code(a.screen.lines, body); box.open = diff || a.anim === 'plan';
+        box.append(el('summary', '', diff ? 'Cambio' : a.anim === 'terminal' ? 'Comando y salida' : 'Detalle'), body); li.append(box);
+      }
       if (!a.helper && a.anim !== 'ask') c.director.push({ anim: a.anim, screen: a.screen, label: a.label });
       break;
     }
     case 'end': {
       const li = c.rows.get(m.id); c.rows.delete(m.id);
-      if (li) { li.classList.add(m.ok ? 'ok' : 'bad'); li.dataset.i = m.ok ? '✓' : m.denied ? '⊘' : '✗'; if (m.summary) li.append(el('small', '', m.summary)); }
-      if (!m.ok && !m.denied && !li?.classList.contains('helper')) c.director.push({ anim: 'fail', label: m.summary, screen: { app: 'terminal', title: 'Error', lines: [{ k: '-', t: m.summary }] } });
+      if (li) {
+        const stick = c === here && atEnd();
+        li.classList.remove('run'); li.classList.add(m.ok ? 'ok' : 'bad');
+        if (m.summary) li.querySelector('.head')!.after(el('div', 'sum', m.summary));
+        // La salida solo aporta si dice más que el resumen.
+        if (m.output && m.output !== m.summary) {
+          let box = li.querySelector('details');
+          if (!box) { box = el('details'); box.append(el('summary', '', 'Resultado')); li.append(box); }
+          box.append(el('div', 'code out', m.output));
+        }
+        if (stick) toEnd();
+      }
+      if (!m.ok && !m.denied && !li?.classList.contains('helper')) c.director.push({ anim: 'fail', label: m.summary });
       break;
     }
     case 'ask': askCard(c, m.ask); c.director.interrupt({ anim: 'ask' }); chime(660, 660); break;
     case 'unask': c.asks.get(m.id)?.remove(); c.asks.delete(m.id); if (!c.asks.size) c.director.resume(performance.now()); break;
     case 'done': {
-      c.busy = false;
-      for (const li of c.rows.values()) li.dataset.i = '–'; c.rows.clear();
-      if (m.status === 'ok') {
-        c.entry('✉', 'ok', button(`Respuesta: ${firstLine(m.text) || 'terminado'}`, 'link', () => c.show('mail')));
-        c.mails.push({ from: 'claude', text: m.text || 'Terminado.' }); c.renderMails(); c.show('mail'); chime(784, 988, 1319);
-        c.director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' });
-      } else if (m.status === 'stopped') { c.entry('■', 'note', m.text); c.director.clear(); c.director.push({ anim: 'idle' }); }
+      c.working(false);
+      for (const li of c.rows.values()) li.classList.remove('run'); c.rows.clear();
+      if (m.status === 'ok') { chime(784, 988, 1319); c.director.push({ anim: 'send', screen: mailScreen(m.text, 'Para: tú') }, { anim: 'success' }, { anim: 'idle' }); }
+      else if (m.status === 'stopped') { c.add(el('div', 'mark', m.text === 'Me detuve.' ? 'Detenido' : m.text)); c.director.clear(); c.director.push({ anim: 'idle' }); }
       else {
-        const d = el('div'); d.append(m.text); if (m.limit) d.append(el('br'), button('Continuar', 'alt', () => post({ t: 'continue', key: c.row.key }))); if (m.login) d.append(el('br'), button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
-        c.entry('✗', 'bad', d); c.show('log'); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
+        const d = el('div'), btns = el('div', 'btns'); d.append(m.text);
+        if (m.login) btns.append(button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
+        if (m.limit) btns.append(button('Continuar', 'alt', () => post({ t: 'continue', key: c.row.key })));
+        if (btns.childNodes.length) d.append(btns);
+        c.step('bad', d); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
       }
       break;
     }
     case 'history': {
-      c.director.clear(); c.director.push({ anim: 'idle' }); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
-      // Reconstruye la bitácora sin repetir animaciones ni sonidos.
+      c.director.clear(); c.director.push({ anim: 'idle' }); c.working(false); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
+      // Reconstruye la conversación sin repetir animaciones ni sonidos.
       const stage = c.director; c.director = new Director(); replaying = true;
+      if (m.more) { const d = el('div', 'more'); d.append(button('Mostrar mensajes anteriores', 'alt', () => post({ t: 'all', key: c.row.key }))); c.add(d); }
       for (const e of m.log) on(c, e);
-      replaying = false; c.director = stage; c.busy = false; c.unread = false;
-      c.mails = m.mails; c.renderMails();
-      const last = m.log.at(-1); c.tab = (last && last.t !== 'done') || !m.mails.length ? 'log' : 'mail';
-      c.draft = m.draft; if (c === here) { text.value = c.draft; grow(); paint(); }
+      replaying = false; c.director = stage; c.working(false);
+      for (const li of c.rows.values()) li.classList.remove('run'); c.rows.clear();
+      c.unread = false; c.draft = m.draft; c.top = undefined;
+      if (c === here) { text.value = c.draft; grow(); toEnd(); paint(); }
       break;
     }
   }
-  if (m.t === 'done' && !(c === here && c.tab === 'mail')) c.unread = m.status === 'ok';
-  if (c === here) $('stop').hidden = !c.busy;
+  if (replaying) return;
+  if (m.t === 'done' && c !== here) c.unread = m.status === 'ok';
+  if (c === here) { buttons(); c.tick(); }
   if (c === here && m.t === 'mode') $<HTMLSelectElement>('mode').value = c.mode;
-  if (m.t !== 'note' && m.t !== 'action' && m.t !== 'end') strip();
+  if (!['text', 'action', 'end', 'mark'].includes(m.t)) strip();
+}
+let past: SessionRow[] = [];
+/** Chats guardados de esta carpeta, agrupados por fecha. */
+function listPast() {
+  const q = $<HTMLInputElement>('find').value.trim().toLowerCase(), box = $('sessions'), now = new Date(), day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const rows = past.filter(r => r.title.toLowerCase().includes(q)); let group = '';
+  box.replaceChildren();
+  if (!rows.length) box.append(el('div', 'empty', q ? 'Ningún chat coincide.' : 'No hay chats en esta carpeta.'));
+  for (const r of rows) {
+    const g = r.when >= day ? 'Hoy' : r.when >= day - 864e5 ? 'Ayer' : r.when >= day - 6 * 864e5 ? 'Esta semana' : 'Más antiguos';
+    if (g !== group) box.append(el('h3', '', group = g));
+    const b = button('', 'row', () => { history(false); post({ t: 'open', id: r.id }); });
+    b.append(el('span', '', r.title), el('time', '', ago(r.when))); b.title = r.title;
+    if (r.id === here?.row.session) b.setAttribute('aria-current', 'true');
+    box.append(b);
+  }
+}
+function history(open: boolean) {
+  $('history').hidden = !open; $('past').setAttribute('aria-expanded', String(open));
+  if (open) { $<HTMLInputElement>('find').value = ''; listPast(); post({ t: 'sessions' }); $('find').focus(); }
 }
 function onOffice(m: OfficeMsg) {
   switch (m.t) {
@@ -373,7 +436,7 @@ function onOffice(m: OfficeMsg) {
       if (!$('staff').hidden && !editing) roster();
       break;
     }
-    case 'sessions': $('sessions').replaceChildren(...(m.rows.length ? m.rows.map(r => { const b = button('', 'row', () => post({ t: 'open', id: r.id })); b.append(el('span', '', r.title), el('time', '', ago(r.when))); b.title = r.title; if (r.id === here?.row.session) b.setAttribute('aria-current', 'true'); return b; }) : [el('div', 'empty', 'No hay chats en esta carpeta.')])); break;
+    case 'sessions': past = m.rows; listPast(); break;
   }
 }
 window.addEventListener('message', e => onOffice(e.data));
@@ -381,21 +444,41 @@ window.addEventListener('message', e => onOffice(e.data));
 // ───────── Controles ─────────
 const text = $<HTMLTextAreaElement>('text');
 const grow = () => { text.style.height = 'auto'; text.style.height = `${text.scrollHeight + 2}px`; };
-text.oninput = () => { grow(); if (here) post({ t: 'draft', key: here.row.key, text: text.value }); };
+text.oninput = () => { grow(); buttons(); if (here) post({ t: 'draft', key: here.row.key, text: text.value }); };
 text.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>('composer').requestSubmit(); } };
-$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); post({ t: 'draft', key: here.row.key, text: '' }); post({ t: 'send', key: here.row.key, text: v }); };
+$('composer').onsubmit = e => { e.preventDefault(); const v = text.value.trim(); if (!v || !here) return; text.value = ''; grow(); buttons(); post({ t: 'draft', key: here.row.key, text: '' }); post({ t: 'send', key: here.row.key, text: v }); };
 $('stop').onclick = () => here && post({ t: 'stop', key: here.row.key });
 $('new').onclick = () => post({ t: 'newchat' });
 $('meter').onclick = () => staff(!!$('staff').hidden);
 $('duty').onclick = () => staff(!!$('staff').hidden);
 $('mode').onchange = e => here && post({ t: 'mode', key: here.row.key, mode: (e.target as HTMLSelectElement).value as Mode });
-$('tab-log').onclick = () => here?.show('log');
-$('tab-mail').onclick = () => { here?.show('mail'); post({ t: 'sessions' }); };
+$('past').onclick = () => history(!!$('history').hidden);
+$('find').oninput = listPast;
+$('down').onclick = toEnd;
+document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
+new ResizeObserver(() => { const stick = atEnd(); document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`); if (stick) toEnd(); }).observe($('composer'));
+new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`)).observe($('asks'));
+
+// Tamaño de la oficina
+const scene = document.querySelector<HTMLElement>('.scene')!, split = $('split');
+const resize = (px?: number) => {
+  if (px === undefined) document.body.style.removeProperty('--scene');
+  else document.body.style.setProperty('--scene', `${Math.round(Math.max(90, Math.min(innerHeight * 0.7, px)))}px`);
+  api.setState({ ...api.getState(), scene: px });
+};
+resize(api.getState()?.scene);
+split.onpointerdown = e => { split.setPointerCapture(e.pointerId); const y = e.clientY, h = scene.offsetHeight; split.onpointermove = v => resize(h + v.clientY - y); };
+split.onpointerup = split.onpointercancel = () => { split.onpointermove = null; };
+split.ondblclick = () => resize();
+split.onkeydown = e => { const d = e.key === 'ArrowUp' ? -20 : e.key === 'ArrowDown' ? 20 : 0; if (d) { e.preventDefault(); resize(scene.offsetHeight + d); } };
 document.addEventListener('keydown', e => {
   const n = e.altKey && !e.ctrlKey && !e.metaKey ? /^Digit([1-9])$/.exec(e.code) : null;
   const c = n ? [...chats.values()][Number(n[1]) - 1] : undefined;
   if (c) { e.preventDefault(); post({ t: 'focus', key: c.row.key }); }
-  else if (e.key === 'Escape' && !$('staff').hidden) staff(false);
+  else if (e.key !== 'Escape') return;
+  else if (!$('history').hidden) { history(false); $('past').focus(); }
+  else if (!$('staff').hidden) staff(false);
+  else if (here?.busy && document.activeElement === text) post({ t: 'stop', key: here.row.key });
 });
 requestAnimationFrame(frame);
 post({ t: 'ready' });

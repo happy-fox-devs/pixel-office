@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Session, toMails, type SessionDeps } from '../src/session.ts';
+import { toEvents, userText } from '../src/transcript.ts';
+import { Session, type SessionDeps } from '../src/session.ts';
 import { accountEnv, currentAccount, prepareAccount, removeAccount, sessionAccount } from '../src/account.ts';
 import { cleanWorker } from '../src/look.ts';
 import type { ToView } from '../src/protocol.ts';
@@ -35,7 +36,7 @@ test('mensaje completo: comentario, acción, resultado y respuesta', async () =>
     yield init; yield say({ type: 'text', text: 'Voy' }); yield say(use('Bash', { command: 'ls' })); yield res('t1', 'a\nb'); yield say({ type: 'text', text: 'Listo' }); yield ok('Listo');
   });
   await r.s.send('hola'); await tickle();
-  assert.deepEqual(r.kinds(), ['user', 'think', 'note', 'action', 'end', 'done']);
+  assert.deepEqual(r.kinds(), ['user', 'think', 'text', 'action', 'end', 'text', 'done']);
   assert.equal(r.last('done').text, 'Listo'); assert.equal(r.s.id, 's1');
   await r.s.send('otra'); await tickle();
   assert.equal(r.runs.length, 1, 'reutiliza el mismo proceso');
@@ -95,12 +96,25 @@ test('sin Claude Code y sin sesión iniciada: errores claros', async () => {
   await b.s.send('x'); await tickle(); assert.equal(b.last('done').login, true);
 });
 
-test('historial a correos', () => {
-  assert.deepEqual(toMails([
-    { type: 'user', message: { content: 'hola' } }, { type: 'assistant', message: { content: [{ type: 'text', text: 'voy' }] } },
-    { type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }, { type: 'assistant', message: { content: [{ type: 'text', text: 'listo' }] } },
-    { type: 'user', message: { content: '<command-name>/x</command-name>' } },
-  ]), [{ from: 'me', text: 'hola' }, { from: 'claude', text: 'listo' }]);
+test('respuesta en vivo; un comando sin mensaje también se ve', async () => {
+  const d = (text: string, parent: string | null = null) => ({ type: 'stream_event', parent_tool_use_id: parent, event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+  const r = rig(async function* (t) { if (t === 'a') { yield d('Ho'); yield d('x', 'ayudante'); yield d('la'); yield say({ type: 'text', text: 'Hola' }); yield ok('Hola'); } else yield ok('Contexto: 10%'); });
+  await r.s.send('a'); await tickle(); assert.deepEqual(r.kinds(), ['user', 'think', 'delta', 'delta', 'text', 'done']);
+  await r.s.send('/context'); await tickle(); assert.equal(r.last('text').text, 'Contexto: 10%');
+});
+test('historial: conversación completa sin mensajes internos', () => {
+  const u = (content: any, extra = {}) => ({ type: 'user', message: { content }, ...extra }), a = (...content: any[]) => ({ type: 'assistant', message: { content } });
+  const e = toEvents([
+    u('hola'), a({ type: 'thinking', thinking: '' }, { type: 'text', text: 'Miro' }, use('Bash', { command: 'ls' })), u([{ type: 'tool_result', tool_use_id: 't1', content: 'a\nb' }]), a({ type: 'text', text: 'Listo' }),
+    u('<artifact-content-authored-by-others/>\nThe summarized conversation included…'), u('<task-notification>x</task-notification>'), u('aviso', { origin: { kind: 'task-notification' } }), u([{ type: 'text', text: '[Request interrupted by user]' }]),
+    u([{ type: 'image' }, { type: 'text', text: '<ide_opened_file>x.ts</ide_opened_file>mira' }]),
+  ], '/p');
+  assert.deepEqual(e.map(x => x.t), ['user', 'text', 'action', 'end', 'text', 'mark', 'mark', 'user']);
+  assert.deepEqual(e.at(-1), { t: 'user', text: 'mira', images: 1 }); assert.equal((e[3] as any).output, 'a\nb');
+});
+test('texto del usuario: respeta HTML y muestra los comandos', () => {
+  assert.equal(userText('<div>hola</div> arregla esto'), '<div>hola</div> arregla esto');
+  assert.equal(userText('<command-name>/compact</command-name><command-args>corto</command-args>'), '/compact corto'); assert.equal(userText('<local-command-stdout>x</local-command-stdout>'), '');
 });
 
 test('cuentas: lee la última de la transcripción y la actual', async () => {

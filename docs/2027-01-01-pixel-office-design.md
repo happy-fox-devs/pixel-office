@@ -50,3 +50,10 @@ cambio de cuenta es un **cambio de turno**.
 - Límite de 5 h o semanal agotado → la persona se va a casa; al renovarse, vuelve. Con uso extra activo se queda haciendo horas extra.
 - Televisor y medidor: 5 h y semana, por cuenta. Datos: `get_usage` (experimental, sin coste) + `rate_limit_event` de cada respuesta.
 - Un chat cortado por el límite **no se reanuda solo**: se ofrece «Continuar», porque gasta uso y puede cambiar archivos.
+
+# v0.5: una conversación, como el chat oficial
+- Se retiran Bitácora/Bandeja y la tira del monitor: mensajes, acciones y respuestas van en una sola línea de tiempo, lo nuevo abajo.
+- La respuesta se escribe en vivo. Las acciones se pliegan y muestran el cambio o la entrada/salida.
+- Chats anteriores: botón de historial con búsqueda. Al retomar se reconstruyen también las acciones.
+- Los mensajes internos de Claude Code no se muestran como si los hubiera escrito el usuario.
+- La escena se puede redimensionar con un tirador.

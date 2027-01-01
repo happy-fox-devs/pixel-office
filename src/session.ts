@@ -1,5 +1,5 @@
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { describe, resultText, summarize } from './actions.ts';
+import { describe, outputText, summarize } from './actions.ts';
 import type { Answer, Ask, Mode, ToView } from './protocol.ts';
 
 export interface SessionDeps {
@@ -99,7 +99,7 @@ export class Session {
       prompt: live.inbox,
       options: {
         cwd: this.d.cwd, env, pathToClaudeCodeExecutable: exe, resume: this.id, permissionMode: this.mode,
-        systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'],
+        systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], includePartialMessages: true,
         stderr: s => { live.stderr = (live.stderr + s).slice(-4000); },
         canUseTool: this.canUseTool,
         ...(this.allowSwitch ? { extraArgs: { 'allow-account-switch': null } } : {}),
@@ -144,6 +144,7 @@ export class Session {
         if ((m.subtype === 'init' || m.subtype === 'status') && m.permissionMode && MODES.includes(m.permissionMode as Mode) && m.permissionMode !== this.mode) {
           this.mode = m.permissionMode as Mode; emit({ t: 'mode', mode: this.mode });
         }
+        if (m.subtype === 'compact_boundary') emit({ t: 'mark', text: 'Conversación resumida para liberar espacio' });
         if (m.subtype === 'api_retry') emit({ t: 'wait', label: 'El servicio está ocupado; reintentando' });
         break;
       case 'rate_limit_event': this.d.onLimits?.(m.rate_limit_info); break;
@@ -152,12 +153,8 @@ export class Session {
         if (m.error === 'rate_limit' && m.parent_tool_use_id === null) live.limited = true;
         const helper = m.parent_tool_use_id !== null;
         for (const b of m.message.content) {
-          if (b.type === 'text' && !helper && b.text.trim()) {
-            if (live.lastText) emit({ t: 'note', text: live.lastText });
-            live.lastText = b.text;
-          } else if (b.type === 'tool_use') {
-            // El texto previo a una acción es un comentario; el último será la respuesta.
-            if (!helper && live.lastText) { emit({ t: 'note', text: live.lastText }); live.lastText = ''; }
+          if (b.type === 'text' && !helper && b.text.trim()) { live.lastText = b.text; emit({ t: 'text', text: b.text }); }
+          else if (b.type === 'tool_use') {
             const known = this.tools.get(b.id);
             this.tools.set(b.id, { tool: b.name, input: b.input, denied: known?.denied });
             emit({ t: 'action', action: { ...describe(b.name, b.input as any, b.id, cwd, exists), helper } });
@@ -165,6 +162,9 @@ export class Session {
         }
         break;
       }
+      case 'stream_event':
+        if (m.parent_tool_use_id === null && m.event.type === 'content_block_delta' && m.event.delta.type === 'text_delta') emit({ t: 'delta', text: m.event.delta.text });
+        break;
       case 'user':
         if (!Array.isArray(m.message.content)) break;
         for (const b of m.message.content) {
@@ -173,18 +173,23 @@ export class Session {
           if (!t) continue;
           this.tools.delete(b.tool_use_id);
           const ok = !b.is_error;
-          emit({ t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : summarize(t.tool, t.input, b.content, ok) });
+          emit({ t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : summarize(t.tool, t.input, b.content, ok), output: t.denied ? undefined : outputText(t.tool, b.content) });
         }
         break;
       case 'result': {
         const text = (m.subtype === 'success' ? m.result : m.errors.join('\n')) || live.lastText;
+        const said = !!live.lastText;
         live.lastText = '';
         const limited = live.limited; live.limited = false;
         live.busy = !!(m.queued_turn_count);
         this.clearAsks();
         if (live.stopped) { live.stopped = false; emit({ t: 'done', status: 'stopped', text: 'Me detuve.' }); }
         else if (m.is_error) this.fail(text || 'Algo salió mal.', limited);
-        else { emit({ t: 'done', status: 'ok', text }); if (m.queued_turn_count) emit({ t: 'think' }); }
+        else {
+          // Algunos comandos («/…») responden sin un mensaje de Claude.
+          if (!said && text) emit({ t: 'text', text });
+          emit({ t: 'done', status: 'ok', text }); if (m.queued_turn_count) emit({ t: 'think' });
+        }
         break;
       }
     }
@@ -288,16 +293,3 @@ function alwaysLabel(u?: PermissionUpdate[]): string | undefined {
   return `Permitir ${session ? 'en esta conversación' : 'siempre'}: ${rules.join(', ')}`.slice(0, 160);
 }
 
-/** Correos de una conversación guardada: lo que escribiste y la última respuesta de cada turno. */
-export function toMails(messages: { type: string; message: any; parent_tool_use_id?: string | null }[]) {
-  const mails: { from: 'me' | 'claude'; text: string }[] = [];
-  for (const m of messages) {
-    if (m.parent_tool_use_id || (m.type !== 'user' && m.type !== 'assistant')) continue;
-    const text = resultText(m.message?.content).trim();
-    if (!text || (m.type === 'user' && /^<(command-|local-command|system-reminder|task-notification)|^\[Request interrupted/.test(text))) continue;
-    const from = m.type === 'user' ? 'me' : 'claude';
-    if (from === 'claude' && mails.at(-1)?.from === 'claude') mails.pop();
-    mails.push({ from, text });
-  }
-  return mails;
-}

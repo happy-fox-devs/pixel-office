@@ -103,3 +103,10 @@ export function summarize(tool: string, input: Input, content: unknown, ok: bool
     default: return '';
   }
 }
+
+/** Salida para mostrar al desplegar una acción. Lo leído o buscado ya lo resume la línea. */
+export function outputText(tool: string, content: unknown): string | undefined {
+  if (['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode'].includes(tool)) return;
+  const s = resultText(content).replace(/<\/?tool_use_error>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+  return s ? (s.length > 4000 ? `${s.slice(0, 4000)}\n…` : s) : undefined;
+}

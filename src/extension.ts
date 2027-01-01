@@ -8,12 +8,13 @@ import { accountEmail, accountEnv, currentAccount, prepareAccount, removeAccount
 import { locateClaude } from './locate.ts';
 import { cleanWorker, DEFAULT_LOOK } from './look.ts';
 import type { OfficeMsg, ToHost, ToView, Worker } from './protocol.ts';
-import { Session, toMails } from './session.ts';
+import { Session } from './session.ts';
+import { toEvents } from './transcript.ts';
 import { askUsage } from './meter.ts';
 import { exhausted, fromEvent, pctNow, when, type Usage } from './usage.ts';
 
 const LEFT = 'pixelOffice.view', RIGHT = 'pixelOffice.viewRight', WORKERS = 'workers', CHATS = 'chats', USAGE = 'usage';
-const MINUTE = 60_000;
+const MINUTE = 60_000, PAGE = 300;
 const config = () => vscode.workspace.getConfiguration('pixelOffice');
 const findClaude = () => locateClaude(config().get('claudePath', ''), vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath);
 const mainDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -118,7 +119,7 @@ class Office implements vscode.WebviewViewProvider {
 
   private fromChat(chat: Chat, m: ToView) {
     if (m.t === 'user' && !chat.title) { chat.title = m.text.replace(/\s+/g, ' ').slice(0, 60); this.sync(); }
-    if (['user', 'wait', 'note', 'action', 'end', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 600) chat.log.splice(0, 100); }
+    if (['user', 'wait', 'text', 'mark', 'action', 'end', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 6000) chat.log.splice(0, 1000); }
     this.post({ t: 'chat', key: chat.key, m });
     if (m.t === 'user') chat.paused = false;
     if (m.t === 'done') { chat.paused = m.limit; this.sync(); void this.sendSessions(); void this.measure(MINUTE); }
@@ -149,15 +150,17 @@ class Office implements vscode.WebviewViewProvider {
   stop() { return this.chat(this.active)?.session.stop(); }
   dispose() { clearInterval(this.clock); for (const c of this.chats) c.session.dispose(); }
 
-  private async loadHistory(c: Chat) {
+  private async loadHistory(c: Chat, all = false) {
     const id = c.session.id;
-    let mails: ReturnType<typeof toMails> = [];
-    if (id) {
-      try { mails = toMails(await getSessionMessages(id, { dir: this.cwd })); } catch { /* se trata como borrado */ }
+    if (id && !c.log.length) {
+      let old: ToView[] = [];
+      try { old = toEvents(await getSessionMessages(id, { dir: this.cwd }), this.cwd); } catch { /* se trata como borrado */ }
+      if (c.session.id !== id) return;
       // Claude Code borra los chats antiguos: sin historial no se puede continuar.
-      if (!mails.length && !c.session.busy) { c.session.reset(); c.title = ''; }
+      if (old.length) c.log.unshift(...old); else if (!c.session.busy) { c.session.reset(); c.title = ''; }
     }
-    this.post({ t: 'chat', key: c.key, m: { t: 'history', mails, log: c.log, draft: c.draft } });
+    const from = all ? 0 : Math.max(0, c.log.length - PAGE);
+    this.post({ t: 'chat', key: c.key, m: { t: 'history', log: c.log.slice(from), more: from, draft: c.draft } });
     c.session.replay();
   }
 
@@ -173,6 +176,7 @@ class Office implements vscode.WebviewViewProvider {
         void this.measure(MINUTE);
         return this.sendSessions();
       case 'refresh': return this.sync();
+      case 'all': { const c = this.chat(m.key); return c && this.loadHistory(c, true); }
       case 'usage': return this.measure(10_000);
       case 'continue': { const c = this.chat(m.key); return c && this.carryOn(c); }
       case 'sessions': return this.sendSessions();
@@ -202,7 +206,9 @@ class Office implements vscode.WebviewViewProvider {
         const before = this.accountDir(this.worker(c.worker));
         c.worker = w.id;
         if (before !== this.accountDir(w)) c.session.handOver();
-        return this.sync();
+        this.sync();
+        if (c.log.length) this.fromChat(c, { t: 'mark', text: `${w.name} toma el turno` });
+        return;
       }
       case 'open': {
         const there = this.chats.find(c => c.session.id === m.id);
