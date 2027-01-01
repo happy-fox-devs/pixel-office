@@ -52,6 +52,8 @@ Para verlos todos: **Pixel Office: Ver todas las animaciones**. Con «reducir mo
 ## Memoria del proyecto
 Si la carpeta usa [agent-recall](https://github.com/happy-fox-devs/agent-recall), aparece un mueble con sus recuerdos, y el personaje va a consultarlos, guardarlos y ordenarlos. Sin ella, nada cambia.
 
+Los gaps de `docs/GAPS.md` (lo que falta o falla) se ven como notas en la pizarra: rojas los P0, naranjas los P1, amarillas los P2 y azules los P3. Las moradas son mejoras para más adelante.
+
 ## Colaborar
 `npm install` y después:
 - `npm test`: pruebas rápidas.

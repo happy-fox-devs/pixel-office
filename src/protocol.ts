@@ -6,7 +6,7 @@ export type Anim =
   | 'idle' | 'mail' | 'readmail' | 'think' | 'search' | 'edit' | 'create' | 'terminal' | 'web'
   | 'plan' | 'phone' | 'book' | 'coffee' | 'ask' | 'success' | 'fail' | 'send' | 'generic'
   // Memoria del proyecto
-  | 'recall' | 'remember' | 'tidy' | 'pile' | 'audit'
+  | 'recall' | 'remember' | 'tidy' | 'pile' | 'audit' | 'gap' | 'gapdone' | 'gapcheck'
   // Descansos, cuando no hay trabajo
   | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze' | 'comic' | 'cube' | 'plane' | 'music' | 'yoga' | 'darts' | 'cat' | 'park';
 
@@ -24,7 +24,9 @@ export interface Action {
 }
 
 /** Memoria instalada en la carpeta. `hooks`: Claude la consulta solo en cada mensaje. */
-export interface MemoryState { count: number; /** De qué tipo son los primeros recuerdos. */ types: string[]; /** Archivos editados desde la última auditoría. */ pending: number; hooks: boolean }
+export interface MemoryState { count: number; /** De qué tipo son los primeros recuerdos. */ types: string[]; /** Archivos editados desde la última auditoría. */ pending: number; hooks: boolean; /** Registro de gaps, si existe. */ gaps?: Gaps }
+/** Lo que falta o falla en el proyecto (docs/GAPS.md): abiertos de P0 a P3, y cerrados a los que les queda una mejora. */
+export interface Gaps { open: [number, number, number, number]; later: number }
 export interface MemoryNote { kind: 'ready' | 'recall' | 'nudge'; label: string; items: { title: string; path: string; type?: string; /** Puede estar desactualizado. */ stale?: boolean }[] }
 /** Agentes de la memoria: cada uno tiene su personaje. */
 export type GuestKind = 'auditor' | 'archivist' | 'worker' | 'fast' | 'deep';

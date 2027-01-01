@@ -22,7 +22,7 @@ const office = new Office($<HTMLCanvasElement>('office'), matchMedia('(prefers-r
 const CAPTION: Record<Anim, string> = {
   idle: '', mail: '¡Correo nuevo!', readmail: 'Leyendo tu correo', think: 'Pensando', search: 'Revisando el archivo', edit: 'Editando', create: 'Creando un archivo', terminal: 'En la terminal',
   web: 'Navegando', plan: 'Organizando tareas', phone: 'Hablando con un ayudante', book: 'Consultando el manual', coffee: 'Pausa para café', ask: 'Necesito tu respuesta', success: '¡Listo!', fail: 'Algo falló', send: 'Enviándote la respuesta', generic: 'Trabajando',
-  recall: 'Consultando la memoria', remember: 'Guardando un recuerdo', tidy: 'Ordenando la memoria', pile: 'Hay cambios sin auditar', audit: 'Enviando a auditar',
+  recall: 'Consultando la memoria', remember: 'Guardando un recuerdo', tidy: 'Ordenando la memoria', pile: 'Hay cambios sin auditar', audit: 'Enviando a auditar', gap: 'Anotando un gap', gapdone: 'Cerrando un gap', gapcheck: 'Revisando los gaps',
   smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana', comic: 'Leyendo un cómic', cube: 'Resolviendo el cubo', plane: 'Lanzando un avión de papel', music: 'Escuchando música', yoga: 'Haciendo yoga', darts: 'Jugando a los dardos', cat: 'Visita del gato', park: 'De paseo por el parque',
 };
 const breaks = new Breaks(), remote = new Remote(), remoteIn = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -548,7 +548,7 @@ setInterval(() => { for (const h of here?.helpers.values() ?? []) if (h.row.stat
 
 /** Describe la memoria a quien no ve el dibujo. */
 function remembered(s?: MemoryState) {
-  $('office').setAttribute('aria-label', `Personaje trabajando en su oficina${s ? `. Memoria del proyecto: ${plural(s.count, 'recuerdo', 'recuerdos')}, ${plural(s.pending, 'archivo', 'archivos')} sin auditar` : ''}`);
+  $('office').setAttribute('aria-label', `Personaje trabajando en su oficina${s ? `. Memoria del proyecto: ${plural(s.count, 'recuerdo', 'recuerdos')}, ${plural(s.pending, 'archivo', 'archivos')} sin auditar${s.gaps ? `, ${plural(s.gaps.open.reduce((a, b) => a + b), 'gap abierto', 'gaps abiertos')}` : ''}` : ''}`);
 }
 
 // ───────── Mensajes de la extensión ─────────

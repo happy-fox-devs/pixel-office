@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { guestOf, memoryCommand, option } from './memory.ts';
+import { gapChange, GAPS, guestOf, memoryCommand, option } from './memory.ts';
 import type { Action, Anim, Screen, ScreenApp, ScreenLine } from './protocol.ts';
 
 type Input = Record<string, any>;
@@ -79,6 +79,7 @@ const MEMORY: Record<string, (rest: string) => [Anim, string]> = {
   restore: r => ['remember', `Recuperando el recuerdo ${cut(option(r), 50)}`], 'audit-record': () => ['remember', 'Archivando la auditoría'],
   supersede: r => ['tidy', `Jubilando el recuerdo ${cut(option(r), 50)}`], undo: r => ['tidy', `Retirando el recuerdo ${cut(option(r), 50)}`],
   verify: () => ['tidy', 'Comprobando que los recuerdos siguen vigentes'], reindex: () => ['tidy', 'Reordenando la memoria'], gc: () => ['tidy', 'Limpiando la memoria'],
+  gaps: r => (/--init\b/.test(r) ? ['gap', 'Creando el registro de gaps'] : ['gapcheck', /--next-id\b/.test(r) ? 'Buscando el número del próximo gap' : 'Revisando los gaps']),
 };
 const AGENTS = { auditor: 'Enviando a auditar', archivist: 'Encargando el archivo del proyecto', worker: 'Encargando trabajo', fast: 'Encargando un recado rápido', deep: 'Encargando un problema difícil' };
 /** Acciones de la memoria del proyecto. Solo se llama si está instalada. */
@@ -87,13 +88,17 @@ function memoryLook(tool: string, i: Input, rel: (p: string) => string): Look | 
     const c = memoryCommand(str(i.command));
     if (!c) return;
     const [anim, label] = MEMORY[c.name](c.rest);
-    return { anim, app: 'memory', label, title: 'Memoria', lines: lines(str(i.command), '$') };
+    return { anim, app: c.name === 'gaps' ? 'board' : 'memory', label, title: c.name === 'gaps' ? 'Gaps' : 'Memoria', lines: lines(str(i.command), '$') };
   }
   if (tool === 'Agent' || tool === 'Task') {
     const who = guestOf(i.subagent_type);
     return who && { anim: 'audit', app: 'memory', label: `${AGENTS[who]}: ${cut(str(i.description), 60)}`, title: 'Encargo', lines: lines(str(i.prompt), ' ') };
   }
   const file = str(i.file_path), at = rel(file).replaceAll('\\', '/').match(/^\.recall\/(nodes|archive|audits|INDEX\.md|local\/proposals\.md)/)?.[1];
+  if (rel(file).replaceAll('\\', '/') === GAPS) {
+    if (tool === 'Read') return { anim: 'gapcheck', app: 'board', label: 'Leyendo los gaps', path: file };
+    if (tool === 'Write' || tool === 'Edit') return { ...gapChange(str(i.old_string), str(i.content ?? i.new_string)), app: 'board', path: file, lines: lines(str(i.content ?? i.new_string), '+') };
+  }
   if (!at) return;
   const name = path.posix.basename(file.replaceAll('\\', '/')), what = at === 'audits' ? 'la auditoría' : at === 'INDEX.md' ? 'el índice de la memoria,' : at.startsWith('local') ? 'las propuestas,' : 'el recuerdo';
   if (tool === 'Read') return { anim: 'recall', app: 'memory', label: `Leyendo ${what} ${name}`, path: file };

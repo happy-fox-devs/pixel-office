@@ -1,5 +1,5 @@
 import { describe, outputText, resultText, summarize } from './actions.ts';
-import { needsApproval } from './memory.ts';
+import { memoryAnswer } from './memory.ts';
 import type { ToView } from './protocol.ts';
 
 interface Row { type: string; message?: any; parent_tool_use_id?: string | null; origin?: { kind?: string }; timestamp?: string }
@@ -35,8 +35,8 @@ export function toEvents(rows: Row[], cwd: string, memory = false): ToView[] {
           const t = tools.get(b.tool_use_id);
           if (!t) continue;
           tools.delete(b.tool_use_id);
-          const wait = needsApproval(t.tool, t.input, resultText(b.content)), ok = !b.is_error || wait;
-          out.push({ t: 'end', id: b.tool_use_id, ok, summary: wait ? 'Falta tu aprobación' : summarize(t.tool, t.input, b.content, ok), output: outputText(t.tool, b.content) });
+          const wait = b.is_error ? memoryAnswer(t.tool, t.input, resultText(b.content)) : undefined, ok = !b.is_error || !!wait;
+          out.push({ t: 'end', id: b.tool_use_id, ok, summary: wait ? wait : summarize(t.tool, t.input, b.content, ok), output: outputText(t.tool, b.content) });
         }
       }
       const raw = said.join('\n').trim();

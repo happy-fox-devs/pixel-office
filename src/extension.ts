@@ -14,7 +14,7 @@ import type { Attachment, Catalog, HelperLog, Mode, OfficeMsg, Setup, ToHost, To
 import { Session } from './session.ts';
 import { shortPath } from './actions.ts';
 import { toEvents } from './transcript.ts';
-import { guestOf, hasMemory, memoryState } from './memory.ts';
+import { GAPS, guestOf, hasMemory, memoryState } from './memory.ts';
 import { askUsage } from './meter.ts';
 import { exhausted, fromEvent, pctNow, when, type Usage } from './usage.ts';
 
@@ -154,7 +154,7 @@ class Office implements vscode.WebviewViewProvider {
     this.post({ t: 'attach', key, items });
   }
   watchMemory(): vscode.Disposable[] {
-    return ['.recall', '.recall/{nodes,local}/*', '.recall/index.json', '.claude/settings*.json'].flatMap(p => {
+    return ['.recall', '.recall/{nodes,local}/*', '.recall/index.json', '.claude/settings*.json', GAPS].flatMap(p => {
       const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(this.cwd), p)), f = () => this.memoryChanged();
       return [w, w.onDidCreate(f), w.onDidChange(f), w.onDidDelete(f)];
     });

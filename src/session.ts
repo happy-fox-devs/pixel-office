@@ -1,6 +1,6 @@
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, outputText, resultText, summarize } from './actions.ts';
-import { guestOf, memoryNote, needsApproval } from './memory.ts';
+import { guestOf, memoryNote, memoryAnswer } from './memory.ts';
 import { cacheFrom, type Cache } from './cache.ts';
 import { toCatalog } from './catalog.ts';
 import type { Helper, Job, Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
@@ -281,8 +281,8 @@ export class Session {
           const t = this.tools.get(b.tool_use_id);
           if (!t) continue;
           this.tools.delete(b.tool_use_id);
-          const wait = needsApproval(t.tool, t.input, resultText(b.content)), ok = !b.is_error || wait;
-          const end: ToView = { t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : wait ? 'Falta tu aprobación' : summarize(t.tool, t.input, b.content, ok), output: t.denied ? undefined : outputText(t.tool, b.content) };
+          const wait = b.is_error ? memoryAnswer(t.tool, t.input, resultText(b.content)) : undefined, ok = !b.is_error || !!wait;
+          const end: ToView = { t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : wait ? wait : summarize(t.tool, t.input, b.content, ok), output: t.denied ? undefined : outputText(t.tool, b.content) };
           emit(helper ? { t: 'in', id: helper.id, m: end } : end);
         }
         break;

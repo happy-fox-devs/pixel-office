@@ -1,4 +1,4 @@
-import type { Anim, Look, MemoryState, ScreenApp } from '../protocol.ts';
+import type { Anim, Gaps, Look, MemoryState, ScreenApp } from '../protocol.ts';
 import { DEFAULT_LOOK } from '../look.ts';
 import type { Shot } from './director.ts';
 
@@ -195,7 +195,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
 interface Pose {
   /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
   near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
-  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'failed' | 'comic' | 'cloth' | 'orb';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'failed' | 'comic' | 'note' | 'ball' | 'cloth' | 'orb';
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
@@ -228,6 +228,8 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
     if (p.hold === 'cloth') { R(hx - 1, yy - 3, 7, 4, C.paper); R(hx + 1, yy + 1, 5, 2, '#d8cfba'); }
     if (p.hold === 'orb') { R(hx - 1, yy - 6, 6, 6, C.ink); R(hx, yy - 5, 4, 4, '#5fe0d0'); R(hx, yy - 5, 2, 2, C.paper); }
     if (p.hold === 'comic') { R(hx - 10, yy - 8, 16, 11, C.ink); R(hx - 9, yy - 7, 7, 9, C.red); R(hx - 1, yy - 7, 6, 9, C.yellow); R(hx - 8, yy - 6, 5, 3, C.paper); R(hx, yy - 5, 4, 4, C.red); R(hx - 7, yy - 2, 3, 3, C.blue); }
+    if (p.hold === 'note') { R(hx - 1, yy - 7, 7, 7, C.ink); R(hx, yy - 6, 5, 5, C.yellow); R(hx + 1, yy - 4, 3, 1, C.woodD); }
+    if (p.hold === 'ball') { R(hx - 1, yy - 4, 5, 5, C.ink); R(hx, yy - 3, 3, 3, C.paper); R(hx + 1, yy - 2, 1, 1, C.metal); }
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
     if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
   };
@@ -380,6 +382,15 @@ export const ACTS: Record<Anim, Act> = {
     at: 'rug', flip: true, app: 'memory', pose: t => (t < 1700 ? { near: [t < 500 ? 8 : 14, -20], far: [5, -18], hold: 'folder', eyes: blink(t), mouth: Math.floor(t / 190) % 2 ? 'open' : 'smile' } : { near: [9, -12], far: [-7, -12], bob: wave(t, 2600) > 0 ? 0 : 1, eyes: blink(t), mouth: 'smile' }),
     fx: (g, t, x, y) => { if (t < 1700) bubble(g, x + 6, y, 'seal', '#2f8f5b'); else if (t > 3200) bubble(g, x + 6, y, Math.floor(t / 320) % 3); },
   },
+  gap: {
+    at: 'board', back: true, flip: true, app: 'board', pose: t => (t < 700 ? { near: [9, -21], far: [-7, -13], hold: 'note' } : t < 1000 ? { near: [13, -30], far: [-7, -13], hold: 'note' } : { near: [13, -30 + wave(t, 260, t < 1500 ? 1 : 0)], far: [-7, -13] }),
+    fx: (g, t, x, y) => bubble(g, x + 12, y, 'bang', '#d9722e'),
+  },
+  gapdone: {
+    at: 'board', back: true, flip: true, app: 'board', pose: t => (t < 600 ? { near: [13, -30], far: [-7, -13] } : t < 1100 ? { near: [7, -20 + wave(t, 160, 1)], far: [2, -20], hold: 'ball' } : { near: [14, -25], far: [-7, -13], lift: t < 1300 ? 2 : 0 }),
+    fx: (g, t, x, y) => { bubble(g, x + 12, y, 'check', '#2f8f5b'); const k = (t - 1100) / 600; if (k <= 0) return; const q = Math.min(1, k), px = x - 14 - q * 14, py = y + 15 + q * 30 - Math.sin(q * Math.PI) * 14; rect(g, px - 1, py - 1, 5, 5, C.ink); rect(g, px, py, 3, 3, C.paper); rect(g, px + 1, py + 1, 1, 1, C.metal); },
+  },
+  gapcheck: { at: 'board', back: true, flip: true, app: 'board', pose: t => ({ near: [13 + wave(t, 1500, 2), -27 + wave(t, 750, 3)], far: [-7, -13] }), fx: (g, t, x, y) => bubble(g, x + 12, y, 'lens') },
   // ── Descansos ──
   smoke: {
     at: 'window', pose: t => (t % 3600 < 1300 ? { near: [5, -23], far: [-7, -12], hold: 'cig', eyes: 'closed' } : { near: [10, -15], far: [-7, -12], hold: 'cig', eyes: blink(t), mouth: t % 3600 < 2100 ? 'open' : 'flat' }),
@@ -477,6 +488,12 @@ function nodes(g: G, m: MemoryState, t: number, lit: number) {
   const hot = Math.floor(t / 160) % Math.max(1, list.length);
   at.forEach(([x, y], i) => { const c = KIND[m.types[i]] ?? KIND.convention; orb(g, x, y, !on ? C.metal : lit && i === hot ? '#fff' : c, lit && i === hot ? 2 : 1); });
 }
+/** Los gaps del proyecto, como notas en la pizarra: arriba los abiertos, del más urgente al menos; abajo, las mejoras para más adelante. */
+function notes(g: G, m: Gaps, hide = 0) {
+  const at = (list: string[], row: number) => list.forEach((c, i) => { const a = 94 - (i % 5) * 6.5, z = row - Math.floor(i / 5) * 8; face(g, 'L', 0, a, z, 5, 6, c); face(g, 'L', 0, a + 1, z + 3, 3, 1, 'rgba(50,25,20,.45)'); });
+  const open = m.open.flatMap((n, p) => Array<string>(Math.min(n, 10)).fill([C.red, '#f08a3c', C.yellow, C.blue][p])).slice(0, 10);
+  at(hide ? open.slice(0, -hide) : open, 46); at(Array<string>(Math.min(5, m.later)).fill('#b08be0'), 28);
+}
 /** Hojas de lo editado que aún nadie ha auditado. */
 function paperwork(g: G, n: number, t: number) {
   if (!n) return;
@@ -534,7 +551,7 @@ function cat(g: G, x: number, y: number, t: number, walk: boolean, left: boolean
   const shut = !walk; R(hx + 3, hy + 3, 1, shut ? 1 : 2, C.ink); R(hx + 6, hy + 3, 1, shut ? 1 : 2, C.ink); R(hx + 4, hy + 5, 3, 1, '#f6d3a5'); R(hx + 5, hy + 4, 1, 1, '#d96a6a');
 }
 
-const SAMPLE: MemoryState = { count: 9, types: NODES.map(n => n[2]), pending: 0, hooks: true };
+const SAMPLE: MemoryState = { count: 9, types: NODES.map(n => n[2]), pending: 0, hooks: true, gaps: { open: [0, 1, 2, 2], later: 1 } };
 
 // ───────── El parque ─────────
 const LEAF = ['#37784a', '#4f9d5d', '#6fbf78'];
@@ -734,6 +751,9 @@ export class Office {
       ...(this.cat ? [{ d: this.cat.x + this.cat.y, draw: () => { const k = this.cat!, [cx, cy] = iso(k.x, k.y); cat(g, cx, cy, this.still ? 1000 : now, k.walk, k.left); } }] : []),
       ...this.guests.map(v => ({ d: v.pos.x + v.pos.y, draw: () => this.guest(g, v, now) })),
     ].sort((p, q) => p.d - q.d), mine = this.pos.x + this.pos.y;
+    // Los gaps comparten la pizarra con la lista de tareas, que tiene prioridad mientras se escribe.
+    const pinning = this.anim === 'gap' || this.anim === 'gapdone' || this.anim === 'gapcheck', here = !this.walking && !leaving, gaps = this.memory?.gaps ?? (pinning ? SAMPLE.gaps : undefined);
+    if (gaps && !(this.anim === 'plan' && here)) notes(g, gaps, here && this.anim === 'gap' && t < 1000 ? 1 : 0);
     if (!this.walking && !leaving && !stop) a.under?.(g, t);
     const seated = Math.hypot(this.pos.x - SPOTS.desk.x, this.pos.y - SPOTS.desk.y) < 1;
     const sit = (stop ? seated : a.at === 'desk') && !this.walking && !leaving, desk = SPOTS.desk;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe as look, summarize } from '../src/actions.ts';
-import { hasMemory, memoryCommand, memoryNote, memoryState } from '../src/memory.ts';
+import { gapsIn, hasMemory, memoryAnswer, memoryCommand, memoryNote, memoryState } from '../src/memory.ts';
 import { Session } from '../src/session.ts';
 import type { ToView } from '../src/protocol.ts';
 
@@ -77,6 +77,30 @@ test('ayudante: en segundo plano sigue tras la respuesta, se puede detener y con
   assert.equal(r.s.busy, false, 'no mantiene ocupado al principal');
   await r.s.stopHelper('a'); await r.s.stopHelper('b'); assert.deepEqual(r.stopped, ['k-a']);
   r.s.dispose(); assert.equal(r.helpers.length && r.out.flatMap(m => (m.t === 'helper' ? [m.helper] : [])).filter(h => h.id === 'a').at(-1)!.status, 'stopped');
+});
+
+const entry = (id: string, p: string, done = 'pendiente') => `### ${id} · ${p} · Título de ${id}\n- **Dónde surge:** \`a.js\`\n- **Resolución:** ${done}\n`;
+test('gaps: se cuentan por prioridad y se entiende qué cambió', () => {
+  const file = `# Gaps\n    ### GAP-000 · P2 · ejemplo\n## Abiertos\n${entry('GAP-001', 'P0')}${entry('CRM-GAP-7', 'P2')}${entry('LP-3', 'P2')}### GAP-9 mal escrito\n## Cerrados\n${entry('GAP-002', 'P1', 'commit x')}\n## Cerrados con mejoras pendientes\n${entry('GAP-003', 'P3', 'parcial')}`;
+  assert.deepEqual(gapsIn(file), { open: [1, 0, 2, 0], later: 1 }); assert.deepEqual(gapsIn(file.replaceAll('\n', '\r\n')), gapsIn(file));
+  const see = (tool: string, input: any, on = true) => { const a = look(tool, { file_path: '/p/docs/GAPS.md', ...input }, '1', '/p', () => true, on); return [a.anim, a.label]; };
+  assert.deepEqual(see('Edit', { old_string: '## Abiertos', new_string: `## Abiertos\n${entry('GAP-004', 'P1')}` }), ['gap', 'Anotando el gap GAP-004: Título de GAP-004']);
+  assert.deepEqual(see('Edit', { old_string: '- **Resolución:** pendiente', new_string: '- **Resolución:** commit abc' }), ['gapdone', 'Cerrando gaps']);
+  assert.deepEqual(see('Edit', { old_string: entry('GAP-001', 'P0'), new_string: entry('GAP-001', 'P0', 'commit abc') }), ['gapdone', 'Cerrando el gap GAP-001: Título de GAP-001']);
+  assert.deepEqual(see('Edit', { old_string: entry('GAP-001', 'P0'), new_string: '' }), ['gap', 'Actualizando los gaps']);
+  assert.deepEqual(see('Read', {}), ['gapcheck', 'Leyendo los gaps']); assert.equal(see('Read', {}, false)[0], 'search');
+  const cli = (c: string) => look('Bash', { command: `${CLI} gaps${c}` }, '1', '/p', () => false, true); assert.deepEqual([cli('').anim, cli(' --next-id').label, cli(' --init').anim], ['gapcheck', 'Buscando el número del próximo gap', 'gap']);
+});
+test('gaps: los avisos al empezar y al terminar', () => {
+  assert.equal(hook('SessionStart', 'gaps: 2 open (P1 1, P3 1) in docs/GAPS.md.')!.label, 'Memoria lista: 2 gaps abiertos (P1 1, P3 1)');
+  assert.equal(hook('SessionStart', 'recall: 3 memories available (3 project). X\n\n⚠ docs/GAPS.md has 1 format problem(s) — `x gaps` lists them.')!.label, 'Memoria lista: 3 recuerdos · docs/GAPS.md tiene 1 error de formato');
+  assert.equal(hook('SessionStart', '⚠ docs/GAPS.md is missing — create it')!.label, 'Memoria lista: falta docs/GAPS.md'); assert.equal(hook('SessionStart', '⚠ 4 file(s) edited since the last audit.'), undefined);
+  const n = hook('Stop', 'recall: 3 file(s) edited without an audit:\n  a.js\nRun /audit to review them and capture what was learned.\nNo docs/ or README edits among them — if behaviour changed')!; assert.equal(n.label, '3 archivos sin auditar · la documentación no se tocó'); assert.equal(n.items.length, 1);
+});
+test('gaps: encontrar errores de formato no es un fallo, salvo que falle otra cosa', () => {
+  const say = (text: string, c = `${CLI} gaps`) => memoryAnswer('Bash', { command: c }, text), out = 'Exit code 1\ndocs/GAPS.md: 1 open (P1 1) · 0 closed\nproblems:\n  line 3: mal\n  line 9: mal';
+  assert.equal(say(out), '2 errores de formato'); assert.equal(say('Exit code 1\ndocs/GAPS.md does not exist — run: recall gaps --init'), 'Falta docs/GAPS.md');
+  assert.equal(say(`${out}\nnpm ERR! falló`), undefined); assert.equal(say('Exit code 1\ndocs/GAPS.md: 0 open\nformat ok'), undefined); assert.equal(say(out, 'cat x'), undefined);
 });
 
 test('memoria: pedir aprobación no es un fallo', async () => {

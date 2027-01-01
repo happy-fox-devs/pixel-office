@@ -8,5 +8,6 @@ Las versiones con el segundo número impar (0.13) son de prueba; con número par
 - Todos los personajes usan la sesión iniciada en Claude Code. Ya no se pueden añadir otras cuentas.
 - Corregido: lo que escribías mientras la oficina cargaba se borraba.
 - El chat sigue siempre lo último, también con bloques abiertos. Solo se detiene si subes, y continúa al volver abajo.
+- Al día con agent-recall: los gaps de `docs/GAPS.md` aparecen como notas en la pizarra, con animaciones al anotarlos, cerrarlos y revisarlos.
 - Licencia MIT, icono y pruebas automáticas en un editor real.
 - Requiere VS Code 1.104 o posterior; la barra derecha, 1.106.
