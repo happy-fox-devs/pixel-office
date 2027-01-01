@@ -101,15 +101,35 @@ function chime(...notes: number[]) {
 }
 
 // ───────── Chats ─────────
-const main = $('log');
+const main = $('log'), log = $('insidelog');
 const post = (m: ToHost) => api.postMessage(m);
 /** Dónde se está viendo una conversación, si se ve. */
 const pane = (c: Chat) => (c === here ? main : inside?.chat === c ? log : undefined);
-const stuck = (c: Chat) => { const p = pane(c); return !!p && p.scrollHeight - p.scrollTop - p.clientHeight < 60; };
-const bottom = (c: Chat) => { const p = pane(c); if (p === main) toEnd(); else if (p) p.scrollTop = p.scrollHeight; };
-const atEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight < 60;
-const toEnd = () => { main.scrollTop = main.scrollHeight; $('down').hidden = true; };
-main.addEventListener('scroll', () => { $('down').hidden = atEnd(); });
+/** Mantiene una conversación en lo último. Solo se suelta si la persona sube, y vuelve a seguir cuando baja del todo. */
+class Follow {
+  on = true; private top = 0; private sizes = new ResizeObserver(() => this.keep());
+  readonly box: HTMLElement; readonly changed: () => void;
+  constructor(box: HTMLElement, changed = () => {}) {
+    this.box = box; this.changed = changed;
+    box.addEventListener('scroll', () => {
+      if (!box.clientHeight) return; // Oculta: no lo movió nadie.
+      const up = box.scrollTop < this.top - 1; this.top = box.scrollTop;
+      if (box.scrollHeight - box.scrollTop - box.clientHeight < 4) this.set(true); else if (up) this.set(false);
+    });
+  }
+  private set(on: boolean) { this.on = on; this.box.classList.toggle('follow', on); this.changed(); }
+  private keep() { if (this.on) { this.box.scrollTop = this.box.scrollHeight; this.top = this.box.scrollTop; } }
+  /** Lo que se muestra dentro: crece al escribir, al abrir un bloque o al cargar una imagen. */
+  watch(...content: HTMLElement[]) { this.sizes.disconnect(); for (const e of [this.box, ...content]) this.sizes.observe(e); }
+  end() { this.set(true); this.keep(); }
+  at(top: number) { this.set(false); this.box.scrollTop = top; this.top = this.box.scrollTop; }
+}
+const chatView: Follow = new Follow(main, () => { $('down').hidden = chatView.on; });
+const roomView = new Follow(log);
+const view = (c: Chat) => (pane(c) === main ? chatView : pane(c) ? roomView : undefined);
+const stuck = (c: Chat) => !!view(c)?.on;
+const bottom = (c: Chat) => view(c)?.end();
+const toEnd = () => chatView.end();
 
 /** Respuesta en Markdown, con botón para copiar en cada bloque de código. */
 function letter(box: HTMLElement, text: string) {
@@ -215,12 +235,12 @@ function enter(c: Chat) {
   if (here === c) return;
   // Lo escrito antes de que cargara la oficina pasa al chat que se abre.
   const early = here ? '' : text.value;
-  if (here) { here.draft = text.value; here.top = atEnd() ? undefined : main.scrollTop; }
+  if (here) { here.draft = text.value; here.top = chatView.on ? undefined : main.scrollTop; }
   here = c; demo = undefined; inside = undefined; map = false; show(); remote.stop(); closeMenu();
   main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
   if (early) { c.draft = early; post({ t: 'draft', key: c.row.key, text: early }); }
   text.value = c.draft; grow();
-  c.tick(); if (c.top === undefined) toEnd(); else main.scrollTop = c.top;
+  c.tick(); chatView.watch(c.talk); if (c.top === undefined) toEnd(); else chatView.at(c.top);
   paint();
 }
 const faces = new Map<string, HTMLCanvasElement>();
@@ -251,7 +271,7 @@ function strip() {
 // ───────── Turnos ─────────
 let editing = false;
 function staff(open: boolean) {
-  editing = false; $('staff').hidden = !open; $('desk').hidden = open; if (!open) requestAnimationFrame(() => { if (here?.top === undefined) toEnd(); }); $('duty').setAttribute('aria-expanded', String(open));
+  editing = false; $('staff').hidden = !open; $('desk').hidden = open; if (!open) requestAnimationFrame(() => { if (chatView.on) toEnd(); }); $('duty').setAttribute('aria-expanded', String(open));
   duty();
   if (!open) return;
   post({ t: 'refresh' }); post({ t: 'usage' });
@@ -400,7 +420,7 @@ function askCard(c: Chat, a: Ask) {
 interface Room { row: Helper; chat: Chat; look: Look; tint: string; role: string; /** Cuándo vino por el encargo y cuándo volvió con el informe. */ came?: number; back?: number; line?: HTMLElement }
 /** Ventana abierta: una oficina, el mapa o ninguna. */
 let inside: Room | undefined, map = false, job: Job | undefined;
-const room = new Office($<HTMLCanvasElement>('room'), calm), log = $('insidelog');
+const room = new Office($<HTMLCanvasElement>('room'), calm);
 const thousands = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M` : n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')} mil` : String(n));
 const lasted = (h: Pick<Helper, 'since' | 'until'> & { status: string }) => { if (h.status === 'past') return ''; const s = Math.max(0, Math.round(((h.until ?? Date.now()) - h.since) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 const STATUS = { work: 'Trabajando', ok: 'Terminó', bad: 'Falló', stopped: 'Detenido', past: 'Encargo anterior' };
@@ -449,7 +469,7 @@ function crew() {
 function visit(h: Room) {
   inside = h; map = false; job = undefined; remoteIn.stop();
   room.seat(h.row.id, h.look, h.tint); log.replaceChildren(h.chat.talk);
-  details(); show(); bottom(h.chat); $('leave').focus();
+  details(); show(); roomView.watch(h.chat.talk); bottom(h.chat); $('leave').focus();
 }
 function show() {
   $('helpers').hidden = !inside && !map && !job; $('job').hidden = !job; $('inside').hidden = !inside; $('map').hidden = !map; $('upmap').hidden = !inside && !job;
@@ -879,7 +899,7 @@ $('jstop').onclick = () => { if (here && job) post({ t: 'stopjob', key: here.row
 $('upmap').onclick = openMap; $('leave').onclick = leave;
 $('dismiss').onclick = () => { if (here && inside) post({ t: 'stophelper', key: here.row.key, id: inside.row.id }); };
 document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
-new ResizeObserver(() => { const stick = atEnd(); document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`); if (stick) toEnd(); }).observe($('composer'));
+new ResizeObserver(() => { document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`); }).observe($('composer'));
 new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 16}px`)).observe($('asks'));
 
 // Tamaño de la oficina

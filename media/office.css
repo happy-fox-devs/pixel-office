@@ -73,6 +73,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 
 /* ── Conversación ── */
 #desk { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.follow { overflow-anchor: none; }
 #log { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
 .talk { max-width: 860px; margin: 0 auto; padding: 12px 11px 10px; }
 .talk > * { margin: 0 0 7px; } .talk > .mail { margin: 10px 0 11px; } .talk > :first-child { margin-top: 0; }

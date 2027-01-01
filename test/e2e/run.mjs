@@ -34,6 +34,9 @@ try {
   await until('animación de la lectura', async () => /Leyendo|Correo/.test(await see('#caption')));
   await until('permiso', () => f.$('.ask .allow')); await f.click('.ask .allow');
   await until('respuesta', async () => /Respuesta de prueba: allow/.test(await see('#log')));
+  // Un bloque que crece de golpe no debe dejar el chat a medias.
+  await f.evaluate(() => { const d = document.createElement('div'); d.style.height = '900px'; document.querySelector('#log .talk').append(d); });
+  await until('seguir lo último', () => f.evaluate(() => { const l = document.querySelector('#log'); return l.scrollTop > 100 && l.scrollHeight - l.scrollTop - l.clientHeight < 4; }), 4000);
   await until('botón de tareas', async () => /1/.test(await see('#crew'))); await f.click('#crew'); await f.click('.jobs .seat');
   await until('salida de la tarea', async () => /caso 2 ok/.test(await see('#joutput'))); await f.click('#leave');
   await until('aviso de fin', async () => /Terminó «Vigilar cambios»/.test(await see('#log')));
