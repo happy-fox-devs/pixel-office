@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{csp}}; script-src 'nonce-{{nonce}}';">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{css}}">
+<title>Pixel Office</title>
+</head>
+<body>
+<section class="scene">
+  <canvas id="office" role="img" aria-label="Personaje trabajando en su oficina"></canvas>
+  <p id="caption" aria-live="polite"></p>
+</section>
+<section id="monitor" class="monitor" hidden>
+  <header><i></i><i></i><i></i><span id="mtitle"></span></header>
+  <div id="mbody"></div>
+</section>
+<nav role="tablist">
+  <button id="tab-log" role="tab" aria-controls="log" aria-selected="true">Bitácora</button>
+  <button id="tab-mail" role="tab" aria-controls="mail" aria-selected="false">Bandeja <b id="unread" hidden></b></button>
+  <button id="new" class="plain" title="Empezar una conversación nueva">+ Nueva</button>
+</nav>
+<main>
+  <ol id="log" role="tabpanel" aria-labelledby="tab-log"></ol>
+  <div id="mail" role="tabpanel" aria-labelledby="tab-mail" hidden><div id="mails"></div><h2>Chats anteriores</h2><div id="sessions"></div></div>
+</main>
+<section id="asks" aria-live="assertive"></section>
+<form id="composer">
+  <textarea id="text" rows="2" placeholder="Escribe un correo… (Enter para enviar)" aria-label="Mensaje"></textarea>
+  <div class="bar">
+    <select id="mode" aria-label="Permisos">
+      <option value="default">Pregúntame antes</option>
+      <option value="acceptEdits">Ediciones sin preguntar</option>
+      <option value="plan">Solo planear</option>
+    </select>
+    <button type="button" id="stop" class="alt" hidden>Detener</button>
+    <button type="submit" id="send">Enviar</button>
+  </div>
+</form>
+<script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+</html>

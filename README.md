@@ -1,0 +1,31 @@
+# Pixel Office (para Claude Code)
+
+Trabaja con Claude Code sin un chat: un personaje en una oficina isométrica recibe tus mensajes como
+correos, y su animación sigue lo que Claude está haciendo de verdad.
+
+## Instalar
+1. Instala [Claude Code](https://code.claude.com/docs/en/setup) e inicia sesión una vez con `claude`.
+   Si no está, la extensión intenta usar la copia que trae la extensión oficial.
+2. En Antigravity o VS Code: paleta de comandos → **Extensions: Install from VSIX…** → `pixel-office.vsix`.
+3. Abre una carpeta de proyecto y pulsa el icono de la computadora en la barra lateral.
+   Puedes arrastrar la vista a otro lado o ensancharla.
+
+## Usar
+- **Bitácora:** cada acción y su resultado. Los archivos se abren con un clic.
+- **Bandeja:** las respuestas completas y los chats anteriores de la carpeta; ábrelos para continuarlos.
+- **Permisos:** «Pregúntame antes», «Ediciones sin preguntar» o «Solo planear». Tus reglas de Claude Code también se aplican.
+- **Otra cuenta:** si un chat empezó con otra cuenta, pregunta antes de enviar el historial con la actual.
+- **Comandos:** «Pixel Office: Ver todas las animaciones», «Conversación nueva», «Detener».
+- **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`.
+
+## Añadir una animación
+Cuando una acción no tiene animación, la bitácora muestra **sin animación: X**. Para añadirla (o pedírsela a Claude en esta carpeta):
+1. `src/protocol.ts`: añade el nombre a `Anim`.
+2. `src/webview/office.ts`: dibújala en `ACTS` (lugar, pose y efectos).
+3. `src/webview/main.ts`: añade su texto en `CAPTION`; `src/webview/director.ts`: su duración mínima, si hace falta.
+4. `src/actions.ts`: asígnala a la herramienta en `LOOKS`.
+
+## Desarrollo
+`npm install`, y después `npm run package` comprueba tipos, pasa las pruebas y genera `pixel-office.vsix`.
+
+Proyecto personal no oficial, sin relación con Anthropic.

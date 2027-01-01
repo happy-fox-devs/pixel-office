@@ -1,0 +1,334 @@
+import type { Anim, ScreenApp } from '../protocol.ts';
+import type { Shot } from './director.ts';
+
+// ───────── Lienzo de píxeles ─────────
+const W = 272, H = 206, OX = 136, OY = 76, ROOM = 122, WALL = 66;
+type G = CanvasRenderingContext2D;
+type Pt = [number, number];
+/** Proyección isométrica 2:1. x baja a la derecha, y baja a la izquierda, z sube. */
+const iso = (x: number, y: number, z = 0): Pt => [OX + x - y, OY + (x + y) / 2 - z];
+
+const C = {
+  night: '#2a2340', floorA: '#d19a66', floorB: '#c68d59', floorLine: '#a8713f', wallR: '#f0dfc0', wallL: '#dcc6a2',
+  trimR: '#4b8f88', trimL: '#3c7872', edge: '#7a5236', wood: '#a5653c', woodD: '#7f4a2c', woodL: '#c27d4d',
+  metal: '#8fa3b5', metalD: '#6a7d91', metalL: '#b4c5d3', dark: '#2b2f45', darkL: '#454b69', paper: '#fff8e7', ink: '#3a3350',
+  skin: '#f2b48c', skinD: '#d68f6a', hair: '#4a2c3a', hairL: '#6b4150', hoodie: '#e0654a', hoodieD: '#b94a38', hoodieL: '#f08a68',
+  jeans: '#3f5488', jeansD: '#2f4070', shoe: '#f5efe3', green: '#6fcf7f', red: '#ef5350', yellow: '#ffd35a', blue: '#6ab7ff', plant: '#4f9d5d', plantD: '#37784a',
+};
+
+function rect(g: G, x: number, y: number, w: number, h: number, c: string) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+
+/** Polígono relleno fila a fila: bordes de píxel duro, sin suavizado. */
+function poly(g: G, pts: Pt[], c: string) {
+  g.fillStyle = c;
+  const ys = pts.map(p => p[1]);
+  for (let y = Math.floor(Math.min(...ys)); y < Math.ceil(Math.max(...ys)); y++) {
+    const xs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length], m = y + 0.5;
+      if ((ay <= m) !== (by <= m)) xs.push(ax + ((m - ay) / (by - ay)) * (bx - ax));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) { const l = Math.round(xs[i]), r = Math.round(xs[i + 1]); if (r > l) g.fillRect(l, y, r - l, 1); }
+  }
+}
+/** Caja con sus tres caras visibles: tapa, izquierda (mira a +y) y derecha (mira a +x). */
+function box(g: G, x: number, y: number, z: number, w: number, d: number, h: number, top: string, left: string, right: string) {
+  poly(g, [iso(x, y + d, z + h), iso(x + w, y + d, z + h), iso(x + w, y + d, z), iso(x, y + d, z)], left);
+  poly(g, [iso(x + w, y, z + h), iso(x + w, y + d, z + h), iso(x + w, y + d, z), iso(x + w, y, z)], right);
+  poly(g, [iso(x, y, z + h), iso(x + w, y, z + h), iso(x + w, y + d, z + h), iso(x, y + d, z + h)], top);
+}
+/** Rectángulo sobre una pared o cara: 'R' = plano y constante, 'L' = plano x constante. */
+function face(g: G, side: 'R' | 'L', at: number, a: number, z: number, w: number, h: number, c: string) {
+  const p = (s: number, zz: number) => (side === 'R' ? iso(s, at, zz) : iso(at, s, zz));
+  poly(g, [p(a, z + h), p(a + w, z + h), p(a + w, z), p(a, z)], c);
+}
+
+const ICONS: Record<string, string[]> = {
+  bang: ['..##..', '..##..', '..##..', '......', '..##..'],
+  ask: ['.###..', '#..##.', '..##..', '......', '..##..'],
+  lens: ['.###...', '#...#..', '#...#..', '.###...', '....##.'],
+  gear: ['.#.#.#.', '.#####.', '##...##', '.#####.', '.#.#.#.'],
+  heart: ['.#.#.', '#####', '#####', '.###.', '..#..'],
+  cross: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
+  code: ['..#.#..', '.#...#.', '#.....#', '.#...#.', '..#.#..'],
+  globe: ['.###.', '#.#.#', '#####', '#.#.#', '.###.'],
+};
+function icon(g: G, name: string, x: number, y: number, c: string) { ICONS[name].forEach((r, j) => [...r].forEach((p, i) => p === '#' && rect(g, x + i, y + j, 1, 1, c))); }
+function bubble(g: G, x: number, y: number, name: string | number, c = C.ink) {
+  x = Math.round(x); y = Math.round(y);
+  rect(g, x - 8, y - 14, 17, 11, C.ink); rect(g, x - 7, y - 15, 15, 13, C.ink);
+  rect(g, x - 7, y - 14, 15, 11, C.paper); rect(g, x - 3, y - 3, 4, 2, C.paper); rect(g, x - 4, y - 2, 1, 2, C.ink); rect(g, x, y - 2, 1, 2, C.ink); rect(g, x - 3, y - 1, 2, 1, C.ink);
+  if (typeof name === 'number') for (let i = 0; i < 3; i++) rect(g, x - 5 + i * 4, y - 9 - (name === i ? 1 : 0), 2, 2, name === i ? C.hoodie : C.ink);
+  else icon(g, name, x - Math.floor(ICONS[name][0].length / 2), y - 11, c);
+}
+function envelope(g: G, x: number, y: number) {
+  x = Math.round(x); y = Math.round(y);
+  rect(g, x - 7, y - 5, 14, 10, C.ink); rect(g, x - 6, y - 4, 12, 8, C.paper);
+  for (let i = 0; i < 6; i++) { rect(g, x - 6 + i, y - 4 + Math.min(i, 4), 1, 1, C.hoodie); rect(g, x + 5 - i, y - 4 + Math.min(i, 4), 1, 1, C.hoodie); }
+}
+
+// ───────── Habitación fija ─────────
+function room(g: G, hour: number) {
+  rect(g, 0, 0, W, H, C.night);
+  poly(g, [iso(0, ROOM, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(0, ROOM, -6)], C.edge);
+  poly(g, [iso(ROOM, 0, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(ROOM, 0, -6)], '#5f3f29');
+  // Tarima
+  for (let x = 0; x < ROOM; x += 10) {
+    const w = Math.min(10, ROOM - x);
+    poly(g, [iso(x, 0), iso(x + w, 0), iso(x + w, ROOM), iso(x, ROOM)], (x / 10) % 2 ? C.floorA : C.floorB);
+    for (let y = (x * 3.7) % 40; y < ROOM; y += 40) poly(g, [iso(x, y), iso(x + w, y), iso(x + w, y + 1), iso(x, y + 1)], C.floorLine);
+  }
+  // Paredes con zócalo
+  face(g, 'L', 0, 0, 0, ROOM, WALL, C.wallL); face(g, 'R', 0, 0, 0, ROOM, WALL, C.wallR);
+  face(g, 'L', 0, 0, 0, ROOM, 15, C.trimL); face(g, 'R', 0, 0, 0, ROOM, 15, C.trimR);
+  face(g, 'L', 0, 0, 15, ROOM, 2, C.woodD); face(g, 'R', 0, 0, 15, ROOM, 2, C.wood);
+  poly(g, [iso(-3, -3, WALL), iso(ROOM, -3, WALL), iso(ROOM, 0, WALL), iso(0, 0, WALL), iso(0, ROOM, WALL), iso(-3, ROOM, WALL)], C.edge);
+  // Ventana: el cielo sigue tu hora local
+  const day = hour >= 7 && hour < 18, dusk = (hour >= 18 && hour < 21) || (hour >= 5 && hour < 7);
+  const sky = day ? ['#8fd3ff', '#c4ebff'] : dusk ? ['#8b6bb5', '#ffb07a'] : ['#1d2350', '#38407c'];
+  face(g, 'R', 0, 12, 27, 34, 30, C.woodD); face(g, 'R', 0, 14, 29, 30, 26, sky[0]); face(g, 'R', 0, 14, 29, 30, 12, sky[1]);
+  const town = day ? '#7ba7c7' : '#262b55';
+  for (const [a, w, h] of [[14, 6, 8], [21, 5, 14], [27, 7, 6], [35, 4, 11], [40, 4, 7]]) face(g, 'R', 0, a, 29, w, h, town);
+  if (!day) for (const [a, z] of [[16, 33], [23, 39], [23, 34], [37, 36], [30, 32]]) face(g, 'R', 0, a, z, 2, 2, C.yellow);
+  face(g, 'R', 0, 28, 29, 2, 26, C.woodD); face(g, 'R', 0, 14, 41, 30, 2, C.woodD); face(g, 'R', 0, 10, 25, 38, 2, C.woodL);
+  // Cuadro
+  face(g, 'R', 0, 106, 40, 13, 17, C.woodD); face(g, 'R', 0, 107, 41, 11, 15, '#f6c48d'); face(g, 'R', 0, 107, 41, 11, 5, C.plant); face(g, 'R', 0, 112, 48, 4, 5, C.hoodie);
+  // Pizarra
+  face(g, 'L', 0, 54, 23, 46, 32, C.metalD); face(g, 'L', 0, 56, 25, 42, 28, '#fbfdff'); face(g, 'L', 0, 56, 21, 42, 2, C.metal);
+  // Alfombra
+  poly(g, [iso(44, 52), iso(104, 52), iso(104, 104), iso(44, 104)], '#3c7872'); poly(g, [iso(47, 55), iso(101, 55), iso(101, 101), iso(47, 101)], '#f0dfc0');
+  poly(g, [iso(49, 57), iso(99, 57), iso(99, 99), iso(49, 99)], '#4b8f88'); poly(g, [iso(62, 68), iso(86, 68), iso(86, 88), iso(62, 88)], '#5fa69e');
+  // Escritorio
+  poly(g, [iso(52, 6), iso(106, 6), iso(106, 32), iso(52, 32)], C.floorLine);
+  box(g, 52, 6, 0, 3, 24, 15, C.wood, C.wood, C.woodD); box(g, 88, 6, 0, 16, 24, 15, C.wood, C.wood, C.woodD);
+  for (const z of [2, 8]) { face(g, 'R', 30, 90, z, 12, 5, C.woodL); face(g, 'R', 30, 95, z + 2, 2, 1, C.yellow); }
+  box(g, 50, 4, 15, 56, 27, 3, C.woodL, C.wood, C.woodD);
+  // Monitor (la imagen se dibuja aparte), teclado, papeles, taza y teléfono
+  box(g, 76, 9, 18, 8, 6, 1, C.darkL, C.dark, C.dark); box(g, 79, 10, 19, 3, 2, 4, C.darkL, C.dark, C.dark);
+  box(g, 64, 9, 22, 32, 3, 22, C.darkL, C.dark, '#1d2033');
+  box(g, 70, 20, 18, 18, 6, 1, C.metalL, C.metal, C.metalD);
+  box(g, 53, 9, 18, 8, 9, 2, C.paper, '#d8cfba', '#c2b8a1');
+  box(g, 98, 9, 18, 4, 4, 5, '#4a2c20', C.blue, '#4a8fd0');
+  box(g, 94, 20, 18, 8, 7, 3, '#f5574f', C.hoodieD, '#8d3329');
+  // Archivador
+  poly(g, [iso(3, 12), iso(24, 12), iso(24, 36), iso(3, 36)], C.floorLine);
+  box(g, 2, 12, 0, 16, 22, 36, C.metalL, C.metal, C.metalD);
+  for (const z of [2, 13, 24]) { face(g, 'L', 18, 14, z, 18, 10, '#7d91a5'); face(g, 'L', 18, 20, z + 6, 6, 2, C.yellow); }
+  box(g, 5, 16, 36, 9, 10, 3, '#5d8fd6', '#3f6fb5', '#345c98'); box(g, 6, 17, 39, 8, 8, 2, C.yellow, '#d9a93a', '#b98b28');
+  // Cafetera
+  box(g, 109, 3, 0, 12, 16, 15, C.woodL, C.wood, C.woodD); box(g, 111, 5, 15, 8, 9, 12, '#5b6078', C.darkL, C.dark); face(g, 'R', 14, 112, 17, 5, 5, C.hoodieD); face(g, 'R', 14, 113, 24, 2, 1, C.green);
+  // Planta
+  box(g, 6, 106, 0, 10, 10, 9, '#5b3a26', '#d77b52', '#b15f3e');
+  const [px, py] = iso(11, 111, 9);
+  for (const [dx, dy, w, c] of [[-9, -12, 6, C.plantD], [4, -14, 6, C.plantD], [-4, -22, 7, C.plant], [-10, -18, 6, C.plant], [3, -20, 6, C.plant], [-3, -12, 7, C.plantD], [-1, -16, 4, '#6fbf78']] as [number, number, number, string][]) rect(g, px + dx, py + dy, w, 7, c);
+  rect(g, px - 1, py - 6, 2, 6, C.plantD);
+}
+
+/** Lo que se ve, en miniatura, en el monitor del escritorio. */
+function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
+  const s = (a: number, z: number, w: number, h: number, c: string) => face(g, 'R', 12, 66 + a, 24 + z, w, h, c);
+  const beat = Math.floor(t / 180);
+  if (mood === 'fail') { s(0, 0, 28, 18, '#8e2430'); s(12, 7, 4, 8, C.paper); s(12, 3, 4, 2, C.paper); return; }
+  if (mood === 'success') { s(0, 0, 28, 18, '#2f8f5b'); for (let i = 0; i < 4; i++) s(8 + i, 8 - i, 2, 2, C.paper); for (let i = 0; i < 8; i++) s(12 + i, 5 + i, 2, 2, C.paper); return; }
+  switch (app) {
+    case 'mail': s(0, 0, 28, 18, '#dfe9f5'); s(5, 3, 18, 12, C.ink); s(6, 4, 16, 10, C.paper); for (let i = 0; i < 8; i++) { s(6 + i, 13 - Math.min(i, 6), 1, 1, C.hoodie); s(21 - i, 13 - Math.min(i, 6), 1, 1, C.hoodie); } break;
+    case 'editor': s(0, 0, 28, 18, '#262b44'); s(0, 0, 4, 18, '#323857'); for (let i = 0; i < 6; i++) { const full = 7 + ((i * 7) % 12); s(6 + (i % 3) * 2, 15 - i * 2.6, i === beat % 6 ? (t / 40) % full : full, 1.4, [C.blue, C.green, C.hoodieL, C.yellow][i % 4]); } break;
+    case 'folder': { s(0, 0, 28, 18, '#9fc6ea'); s(3, 3, 13, 10, '#d9a93a'); s(3, 12, 6, 2, '#d9a93a'); s(3, 3, 13, 8, C.yellow); const n = Math.min(1, t / 900); s(22 - n * 2, 4 + (1 - n) * 7, 6, 8, C.paper); s(23 - n * 2, 9 + (1 - n) * 7, 3, 1, C.metal); break; }
+    case 'terminal': s(0, 0, 28, 18, '#14181f'); for (let i = 0; i < 5; i++) if (i <= beat % 7) s(2, 14 - i * 3, 5 + ((i * 11 + (beat / 7 | 0) * 5) % 18), 1.4, i ? C.green : C.yellow); break;
+    case 'browser': s(0, 0, 28, 18, C.paper); s(0, 14, 28, 4, '#c9d6e4'); s(6, 15, 18, 2, '#fff'); s(8, 3, 11, 9, C.blue); s(10 + (beat % 4), 5, 4, 5, C.green); break;
+    case 'board': case 'files': case 'phone': case 'book': case 'gear': s(0, 0, 28, 18, '#3a4066'); s(11 + (beat % 3), 7, 4, 4, C.metalL); break;
+    default: s(0, 0, 28, 18, '#3c7872'); s(3, 11, 4, 4, C.yellow); s(3, 5, 4, 4, C.paper); s(0, 0, 28, 2, C.dark);
+  }
+}
+
+// ───────── Personaje ─────────
+interface Pose {
+  /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
+  near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope';
+}
+interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
+
+function person(g: G, fx: number, fy: number, b: Body, p: Pose) {
+  fx = Math.round(fx); fy = Math.round(fy - (p.lift ?? 0));
+  const R = (x: number, y: number, w: number, h: number, c: string) => rect(g, b.flip ? fx - x - w : fx + x, fy + y, w, h, c);
+  const bob = Math.round(p.bob ?? 0);
+  // Piernas
+  const step = b.walk === undefined ? 0 : [0, 2, 0, -2][Math.floor(b.walk / 110) % 4];
+  if (b.sit) { const k = b.back ? 1 : 3; R(-4, -11, 5, 4, C.jeansD); R(1, -11, 5, 4, C.jeans); R(-4 + k, -8, 4, 6, C.jeansD); R(1 + k, -8, 4, 6, C.jeans); R(-4 + k, -3, 5, 3, C.shoe); R(1 + k, -3, 5, 3, C.shoe); }
+  else { R(-5, -12, 5, 10 - Math.max(0, step), C.jeansD); R(0, -12, 5, 10 - Math.max(0, -step), C.jeans); R(-5, -3 - Math.max(0, step), 5, 3, C.shoe); R(0, -3 - Math.max(0, -step), 6, 3, C.shoe); }
+  const y = bob;
+  const arm = (sx: number, [hx, hy]: Pt, c: string) => {
+    const n = 7;
+    for (let i = 0; i <= n; i++) { const k = i / n, ex = sx + (hx - sx) * k, ey = -21 + (hy + 21) * k + Math.sin(k * Math.PI) * 1.5; R(ex - 1.5, ey + y - 1, 4, 4, i === n ? C.skin : c); }
+  };
+  const held = () => {
+    if (!p.hold) return;
+    const [hx, hy] = p.near, yy = hy + y;
+    if (p.hold === 'paper') { R(hx - 2, yy - 8, 9, 10, C.ink); R(hx - 1, yy - 7, 7, 8, C.paper); R(hx, yy - 5, 5, 1, C.metal); R(hx, yy - 3, 4, 1, C.metal); }
+    if (p.hold === 'cup') { R(hx - 1, yy - 4, 5, 6, C.blue); R(hx + 4, yy - 3, 1, 3, C.blue); R(hx, yy - 5, 3, 1, '#4a2c20'); }
+    if (p.hold === 'phone') { R(hx, yy - 5, 3, 9, '#8d3329'); R(hx - 1, yy - 5, 2, 3, C.red); R(hx - 1, yy + 1, 2, 3, C.red); }
+    if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
+    if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
+  };
+  if (b.back) { held(); arm(6, p.near, C.hoodie); arm(-6, p.far, C.hoodieD); } else arm(-6, p.far, C.hoodieD);
+  // Sudadera
+  R(-7, -22 + y, 14, 12 - y, C.hoodie); R(-6, -23 + y, 12, 1, C.hoodie); R(-7, -22 + y, 3, 12 - y, C.hoodieD); R(-7, -12, 14, 2, C.hoodieD);
+  if (b.back) { R(-4, -23 + y, 9, 5, C.hoodieD); R(-3, -22 + y, 7, 3, C.hoodieL); } else { R(-2, -14 + y, 8, 3, C.hoodieD); R(0, -22 + y, 1, 4, C.paper); R(4, -22 + y, 1, 4, C.paper); }
+  // Cabeza
+  const h = y - 23;
+  R(-7, h - 13, 14, 12, C.ink); R(-6, h - 14, 12, 14, C.ink);
+  if (b.back) {
+    R(-6, h - 13, 12, 12, C.hair); R(-4, h - 12, 6, 2, C.hairL); R(-3, h - 15, 5, 2, C.hair); R(5, h - 6, 2, 4, C.skin); R(-2, h - 2, 5, 2, C.skinD);
+  } else {
+    R(-6, h - 12, 12, 11, C.skin); R(-6, h - 13, 12, 5, C.hair); R(-6, h - 9, 4, 6, C.hair); R(4, h - 9, 2, 2, C.hair); R(-3, h - 15, 6, 2, C.hair); R(-2, h - 12, 6, 1, C.hairL);
+    R(-4, h - 6, 2, 3, C.skinD);
+    const ey = h - 6, e = p.eyes ?? 'open';
+    for (const ex of [-1, 4]) {
+      if (e === 'open') R(ex, ey, 2, 3, C.ink);
+      else if (e === 'up') { R(ex, ey - 1, 2, 3, C.paper); R(ex, ey - 1, 2, 2, C.ink); }
+      else if (e === 'closed') R(ex, ey + 1, 2, 1, C.ink);
+      else if (e === 'happy') { R(ex, ey, 2, 1, C.ink); R(ex - 1, ey + 1, 1, 1, C.ink); R(ex + 2, ey + 1, 1, 1, C.ink); }
+      else { R(ex, ey + 1, 2, 2, C.ink); R(ex - (ex < 0 ? 1 : 0), ey - 1, 3, 1, C.hair); }
+    }
+    const m = p.mouth ?? 'flat';
+    if (m === 'flat') R(1, h - 2, 3, 1, C.skinD); if (m === 'smile') { R(0, h - 3, 1, 1, C.hoodieD); R(1, h - 2, 3, 1, C.hoodieD); R(4, h - 3, 1, 1, C.hoodieD); }
+    if (m === 'open') R(1, h - 3, 3, 2, '#7a2f2f'); if (m === 'sad') { R(1, h - 3, 3, 1, C.hoodieD); R(0, h - 2, 1, 1, C.hoodieD); R(4, h - 2, 1, 1, C.hoodieD); }
+    arm(6, p.near, C.hoodieL); held();
+  }
+}
+function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolean) {
+  if (part === 'base') { const [cx, cy] = iso(x, y); rect(g, cx - 7, cy - 1, 15, 2, C.dark); rect(g, cx - 1, cy - 7, 3, 7, C.darkL); box(g, x - 6, y - 6, 7, 12, 12, 3, '#56608c', '#434c74', '#353d60'); }
+  else if (facing) box(g, x - 6, y + 6, 11, 12, 2, 11, '#6b76a8', '#56608c', '#434c74');
+  else box(g, x - 7, y - 7, 9, 2, 12, 15, '#6b76a8', '#56608c', '#434c74');
+}
+
+// ───────── Animaciones ─────────
+type Spot = 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug';
+const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 82 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 } };
+interface Act {
+  at: Spot; back?: boolean; flip?: boolean; app?: ScreenApp;
+  /** Pose en el instante t (ms desde que llegó a su sitio). */
+  pose: (t: number) => Pose;
+  /** Efectos sobre la escena; (x, y) es el punto sobre la cabeza. */
+  fx?: (g: G, t: number, x: number, y: number) => void;
+  under?: (g: G, t: number) => void;
+}
+const wave = (t: number, ms: number, a = 1) => Math.sin((t / ms) * Math.PI * 2) * a;
+const typing = (t: number, ms = 220): Pose => ({ near: [10, -17 + (Math.floor(t / ms) % 2 ? -2 : 0)], far: [3, -17 + (Math.floor(t / ms) % 2 ? 0 : -2)], bob: Math.floor(t / 440) % 2 ? 0 : 1 });
+const blink = (t: number) => (t % 3200 < 140 ? 'closed' : 'open') as 'closed' | 'open';
+
+/**
+ * REGISTRO DE ANIMACIONES. Para añadir una: suma su nombre a `Anim` (protocol.ts),
+ * escribe su entrada aquí y asígnala a la herramienta en `LOOKS` (actions.ts).
+ */
+export const ACTS: Record<Anim, Act> = {
+  idle: { at: 'desk', app: 'desktop', pose: t => ({ near: [9, -12], far: [-7, -12], bob: wave(t, 2600) > 0 ? 0 : 1, eyes: blink(t), mouth: 'smile' }) },
+  mail: {
+    at: 'desk', app: 'mail', pose: t => ({ near: [9, t > 700 ? -16 : -12], far: [-7, -12], eyes: t > 500 ? 'open' : blink(t), mouth: t > 700 ? 'open' : 'flat', lift: t > 700 && t < 900 ? 2 : 0 }),
+    fx: (g, t, x, y) => {
+      const k = Math.min(1, t / 750), [ax, ay] = iso(30, 2, 42), [bx, by] = iso(80, 12, 50);
+      envelope(g, ax + (bx - ax) * k, ay + (by - ay) * k - Math.sin(k * Math.PI) * 16 + (k === 1 ? wave(t, 400, 2) : 0));
+      if (t > 750) bubble(g, x - 6, y, 'bang', C.red);
+    },
+  },
+  readmail: { at: 'desk', app: 'mail', back: true, pose: t => ({ near: [11, -16 + (Math.floor(t / 500) % 2)], far: [-8, -13] }) },
+  think: {
+    at: 'desk', app: 'mail', pose: t => ({ near: [5, -24], far: [3, -15], eyes: t % 2600 < 1700 ? 'up' : blink(t), bob: wave(t, 2400) > 0 ? 0 : 1 }),
+    fx: (g, t, x, y) => bubble(g, x + 8, y, Math.floor(t / 320) % 3),
+  },
+  search: {
+    at: 'cabinet', back: true, flip: true, app: 'files', pose: t => (t % 1500 < 800 ? { near: [11, -18 + wave(t, 260, 2)], far: [4, -18 - wave(t, 260, 2)] } : { near: [9, -22], far: [3, -19], hold: 'paper' }),
+    under: (g, t) => { const o = Math.min(9, t / 30); box(g, 18, 15, 24, o, 16, 9, '#5f7186', '#8fa3b5', '#7d91a5'); for (let i = 2; i < o - 1; i += 2) box(g, 18 + i, 17, 32, 1, 12, 3, C.paper, C.paper, i % 4 ? C.yellow : C.hoodieL); face(g, 'L', 18 + o, 20, 30, 6, 2, C.yellow); },
+    fx: (g, t, x, y) => bubble(g, x + 2, y, 'lens'),
+  },
+  edit: { at: 'desk', back: true, app: 'editor', pose: t => typing(t, 110), fx: (g, t, x, y) => bubble(g, x - 10, y, 'code', C.jeans) },
+  create: {
+    at: 'desk', back: true, app: 'folder', pose: t => (t < 900 ? { near: [12, -18 - Math.min(6, t / 120)], far: [-8, -14] } : typing(t, 180)),
+    fx: (g, t, x, y) => { const k = Math.min(1, t / 1000), px = x - 24, py = y + 6; rect(g, px - 10, py - 9, 9, 3, C.ink); rect(g, px - 10, py - 7, 21, 14, C.ink); rect(g, px - 9, py - 8, 7, 3, '#d9a93a'); rect(g, px - 9, py - 6, 19, 5, '#d9a93a');
+      const sy = py - 20 + k * 13; rect(g, px - 6, sy, 12, 13, C.ink); rect(g, px - 5, sy + 1, 10, 11, C.paper); rect(g, px - 3, sy + 3, 6, 1, C.metal); rect(g, px - 1, sy + 5, 2, 5, C.green); rect(g, px - 3, sy + 7, 6, 1, C.green);
+      rect(g, px - 9, py - 2, 19, 8, C.yellow); },
+  },
+  terminal: { at: 'desk', back: true, app: 'terminal', pose: t => (t % 1600 < 900 ? typing(t, 140) : { near: [11, -15], far: [-8, -13] }) },
+  web: { at: 'desk', back: true, app: 'browser', pose: t => ({ near: [12 + wave(t, 700, 1.5), -17], far: [-8, -13] }), fx: (g, t, x, y) => bubble(g, x - 10, y, 'globe', '#3f6fb5') },
+  plan: {
+    at: 'board', back: true, flip: true, app: 'board', pose: t => ({ near: [13, -27 + wave(t, 300, 3)], far: [-7, -13], hold: 'pen' }),
+    under: (g, t) => { const n = Math.min(4, t / 380); for (let i = 0; i < 4; i++) { if (n <= i) break; const w = Math.min(1, n - i) * (16 + ((i * 7) % 9)), z = 47 - i * 6; face(g, 'L', 0, 92, z - 1, 4, 4, i < 2 ? C.green : C.metal); face(g, 'L', 0, 90 - w, z, w, 2, [C.jeans, C.hoodie, C.jeans, C.plantD][i]); } },
+  },
+  phone: { at: 'desk', app: 'phone', pose: t => ({ near: [8, -29], far: [-9, -17 + wave(t, 800, 3)], hold: 'phone', eyes: blink(t), mouth: Math.floor(t / 170) % 2 ? 'open' : 'flat' }), fx: (g, t, x, y) => { for (let i = 0; i < 3; i++) if (Math.floor(t / 200) % 4 > i) { rect(g, x + 13 + i * 3, y + 11 - i, 1, 5 + i * 2, C.yellow); } } },
+  book: { at: 'desk', app: 'book', pose: t => ({ near: [7, -14], far: [-3, -14], hold: 'book', eyes: t % 1400 < 1200 ? 'closed' : 'open' }) },
+  coffee: { at: 'coffee', flip: true, app: 'gear', pose: t => (t % 2200 < 1100 ? { near: [9, -18], far: [-7, -12], hold: 'cup', eyes: blink(t), mouth: 'smile' } : { near: [5, -25], far: [-7, -12], hold: 'cup', eyes: 'closed' }), fx: (g, t, x, y) => { for (let i = 0; i < 2; i++) rect(g, x - 12 + i * 3 + wave(t + i * 300, 900), y + 8 - ((t / 90 + i * 5) % 10), 1, 2, C.paper); } },
+  ask: { at: 'desk', app: 'mail', pose: t => ({ near: [9 + wave(t, 500, 2), -42], far: [-7, -12], eyes: blink(t), mouth: 'open', bob: -1 }), fx: (g, t, x, y) => bubble(g, x - 8, y - 2 + wave(t, 700, 1), 'ask', C.hoodieD) },
+  success: {
+    at: 'rug', app: 'mail', pose: t => { const j = Math.abs(Math.sin(t / 190)); return { near: [11, -38 - j * 3], far: [-11, -38 - j * 3], lift: j * 8, eyes: 'happy', mouth: 'open' }; },
+    fx: (g, t, x, y) => { const cs = [C.yellow, C.green, C.blue, C.hoodieL, C.paper]; for (let i = 0; i < 26; i++) { const a = i * 2.4, v = 14 + (i * 13) % 26, s = t / 1000; rect(g, x + Math.cos(a) * v * Math.min(1, s * 2.4), y - 8 + Math.sin(a) * v * Math.min(1, s * 2.4) * 0.6 + s * s * 34, 2, i % 2 ? 2 : 1, cs[i % 5]); } },
+  },
+  fail: { at: 'desk', app: 'terminal', pose: t => ({ near: [7, -32], far: [-7, -32], eyes: 'sad', mouth: 'sad', bob: Math.floor(t / 140) % 2 }), fx: (g, t, x, y) => { bubble(g, x + 9, y, 'cross', C.red); rect(g, x - 10, y + 6 + ((t / 60) % 9), 2, 3, C.blue); } },
+  send: {
+    at: 'desk', back: true, app: 'mail', pose: t => (t < 800 ? typing(t, 120) : { near: [13, -26], far: [-8, -13] }),
+    fx: (g, t) => { if (t < 800) return; const k = Math.min(1, (t - 800) / 800), [ax, ay] = iso(80, 12, 46), [bx, by] = iso(30, 0, 42); if (k < 1) envelope(g, ax + (bx - ax) * k, ay + (by - ay) * k - Math.sin(k * Math.PI) * 18); },
+  },
+  generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
+};
+
+// ───────── Motor ─────────
+export class Office {
+  private canvas: HTMLCanvasElement;
+  private back = document.createElement('canvas');
+  private buf = document.createElement('canvas');
+  private pos = { ...SPOTS.desk };
+  private act: Act = ACTS.idle;
+  private anim: Anim = 'idle';
+  private shot?: Shot;
+  private arrived = 0;
+  private last = 0;
+  private hour = -1;
+  private walking = false;
+  private still: boolean;
+
+  constructor(canvas: HTMLCanvasElement, still = false) {
+    this.canvas = canvas; this.still = still;
+    for (const c of [this.back, this.buf]) { c.width = W; c.height = H; }
+  }
+
+  draw(shot: Shot, now: number) {
+    const dt = Math.min(100, now - this.last); this.last = now;
+    if (shot !== this.shot) {
+      if (shot.anim !== this.anim) this.arrived = now;
+      this.shot = shot; this.anim = shot.anim; this.act = ACTS[shot.anim];
+    }
+    const hour = new Date().getHours();
+    if (hour !== this.hour) { room(this.back.getContext('2d')!, hour); this.hour = hour; }
+    // Caminar hasta el sitio de la animación
+    const goal = SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
+    this.walking = far > 0.5 && far > step;
+    if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
+
+    const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
+    g.drawImage(this.back, 0, 0);
+    monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
+    if (!this.walking) a.under?.(g, t);
+    const sit = a.at === 'desk' && !this.walking, desk = SPOTS.desk;
+    const [fx, fy] = iso(this.pos.x, this.pos.y);
+    const behind = this.pos.x + this.pos.y < desk.x + desk.y;
+    const seat = () => { chair(g, desk.x, desk.y, 'base', true); if (!sit) chair(g, desk.x, desk.y, 'back', true); };
+    if (!sit && !behind) seat();
+    if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back) chair(g, desk.x, desk.y, 'back', false); }
+    else { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
+    const pose = a.pose(t);
+    if (this.walking) person(g, fx, fy, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] });
+    else person(g, fx, fy, { back: !!a.back, flip: !!a.flip, sit }, pose);
+    if (sit && a.back) chair(g, desk.x, desk.y, 'back', true);
+    if (!sit && behind) seat();
+    if (!this.walking) a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0));
+    this.present();
+  }
+
+  /** Amplía a un múltiplo entero de píxeles reales y deja que el CSS ajuste el resto. */
+  private present() {
+    const c = this.canvas, k = Math.max(1, Math.min(8, Math.ceil((c.clientWidth * devicePixelRatio) / W)));
+    if (c.width !== W * k) { c.width = W * k; c.height = H * k; }
+    const g = c.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(this.buf, 0, 0, W * k, H * k);
+  }
+}

@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Session, toMails, type SessionDeps } from '../src/session.ts';
+import { currentAccount, sessionAccount } from '../src/account.ts';
+import type { ToView } from '../src/protocol.ts';
+
+const tickle = () => new Promise(r => setTimeout(r, 15));
+const init = { type: 'system', subtype: 'init', session_id: 's1', permissionMode: 'default' };
+const say = (...content: any[]) => ({ type: 'assistant', parent_tool_use_id: null, message: { content } });
+const use = (name: string, input: any, id = 't1') => ({ type: 'tool_use', id, name, input });
+const res = (id: string, content: string, is_error = false) => ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } });
+const ok = (result: string) => ({ type: 'result', subtype: 'success', is_error: false, result });
+
+function rig(script: (text: string, o: any, run: number) => AsyncGenerator<any>, over: Partial<SessionDeps> = {}) {
+  const out: ToView[] = []; const runs: any[] = [];
+  const s = new Session({
+    cwd: '/p', claudePath: () => '/bin/claude', exists: () => false, currentAccount: () => undefined, sessionAccount: async () => undefined,
+    emit: m => out.push(m),
+    query: ({ prompt, options }: any) => {
+      const n = runs.push(options); let stop: any;
+      const g: any = (async function* () { for await (const u of prompt) yield* script(u.message.content, options, n); })();
+      g.close = () => {}; g.interrupt = async () => stop?.(); g.setPermissionMode = async () => {};
+      return g;
+    }, ...over,
+  });
+  return { s, out, runs, kinds: () => out.map(m => m.t), last: (t: ToView['t']) => out.filter(m => m.t === t).at(-1) as any };
+}
+
+test('mensaje completo: comentario, acción, resultado y respuesta', async () => {
+  const r = rig(async function* () {
+    yield init; yield say({ type: 'text', text: 'Voy' }); yield say(use('Bash', { command: 'ls' })); yield res('t1', 'a\nb'); yield say({ type: 'text', text: 'Listo' }); yield ok('Listo');
+  });
+  await r.s.send('hola'); await tickle();
+  assert.deepEqual(r.kinds(), ['user', 'think', 'note', 'action', 'end', 'done']);
+  assert.equal(r.last('done').text, 'Listo'); assert.equal(r.s.id, 's1');
+  await r.s.send('otra'); await tickle();
+  assert.equal(r.runs.length, 1, 'reutiliza el mismo proceso');
+});
+
+test('permiso: permitir, siempre y rechazar', async () => {
+  const got: any[] = []; const sug = [{ type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }] }];
+  const r = rig(async function* (_t, o) {
+    yield say(use('Bash', { command: 'npm test' }));
+    got.push(await o.canUseTool('Bash', { command: 'npm test' }, { signal: new AbortController().signal, toolUseID: 't1', suggestions: sug }));
+    yield res('t1', 'x', got.at(-1).behavior === 'deny'); yield ok('fin');
+  });
+  const go = async (a: any) => { await r.s.send('x'); await tickle(); r.s.answer(r.last('ask').ask.id, a); await tickle(); };
+  await go({ allow: true }); assert.equal(got[0].updatedPermissions, undefined);
+  assert.equal(r.last('ask').ask.always, 'Permitir siempre: Bash(npm test:*)');
+  await go({ allow: true, always: true }); assert.deepEqual(got[1].updatedPermissions, sug);
+  await go({ allow: false, feedback: 'usa pnpm' }); assert.match(got[2].message, /usa pnpm/); assert.equal(r.last('end').denied, true);
+});
+
+test('preguntas: devuelve las respuestas', async () => {
+  let got: any; const input = { questions: [{ question: '¿Color?', header: 'C', multiSelect: false, options: [] }] };
+  const r = rig(async function* (_t, o) { got = await o.canUseTool('AskUserQuestion', input, { signal: new AbortController().signal, toolUseID: 't' }); yield ok('ok'); });
+  await r.s.send('x'); await tickle(); r.s.answer(r.last('ask').ask.id, { allow: true, answers: { '¿Color?': 'azul' } }); await tickle();
+  assert.equal(got.updatedInput.answers['¿Color?'], 'azul');
+});
+
+test('otra cuenta: nada se envía hasta aceptar', async () => {
+  const sent: string[] = [];
+  const r = rig(async function* (t) { sent.push(t); yield init; yield ok('ok'); }, { currentAccount: () => 'B', sessionAccount: async () => 'A' });
+  r.s.reset('s1');
+  const no = r.s.send('secreto'); await tickle(); assert.equal(r.last('ask').ask.kind, 'account'); assert.equal(r.runs.length, 0);
+  r.s.answer(r.last('ask').ask.id, { allow: false }); await no; assert.deepEqual(sent, []); assert.equal(r.last('done').status, 'stopped');
+  const yes = r.s.send('vale'); await tickle(); r.s.answer(r.last('ask').ask.id, { allow: true }); await yes; await tickle();
+  assert.deepEqual(sent, ['vale']); assert.deepEqual(r.runs[0].extraArgs, { 'allow-account-switch': null }); assert.equal(r.runs[0].resume, 's1');
+});
+
+test('otra cuenta: cambiar de chat mientras pregunta cancela el envío', async () => {
+  const r = rig(async function* () { yield ok('ok'); }, { currentAccount: () => 'B', sessionAccount: async () => 'A' });
+  r.s.reset('s1'); const p = r.s.send('x'); await tickle(); r.s.reset('s2'); await p; await tickle();
+  assert.equal(r.runs.length, 0); assert.equal(r.last('done'), undefined);
+});
+
+test('otra cuenta: también si el aviso viene de Claude Code', async () => {
+  const sent: string[] = [];
+  const r = rig(async function* (t, o) {
+    if (!o.extraArgs) { o.stderr('This session was started with X, and this run would send its history using Y'); throw new Error('exit 1'); }
+    sent.push(t); yield ok('ok');
+  });
+  r.s.reset('s1'); await r.s.send('hola'); await tickle();
+  assert.equal(r.last('ask').ask.kind, 'account'); r.s.answer(r.last('ask').ask.id, { allow: true }); await tickle();
+  assert.deepEqual(sent, ['hola']); assert.equal(r.last('done').status, 'ok');
+});
+
+test('sin Claude Code y sin sesión iniciada: errores claros', async () => {
+  const a = rig(async function* () {}, { claudePath: () => undefined }); await a.s.send('x'); assert.match(a.last('done').text, /claudePath/);
+  const b = rig(async function* () { yield { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' }; });
+  await b.s.send('x'); await tickle(); assert.equal(b.last('done').login, true);
+});
+
+test('historial a correos', () => {
+  assert.deepEqual(toMails([
+    { type: 'user', message: { content: 'hola' } }, { type: 'assistant', message: { content: [{ type: 'text', text: 'voy' }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }, { type: 'assistant', message: { content: [{ type: 'text', text: 'listo' }] } },
+    { type: 'user', message: { content: '<command-name>/x</command-name>' } },
+  ]), [{ from: 'me', text: 'hola' }, { from: 'claude', text: 'listo' }]);
+});
+
+test('cuentas: lee la última de la transcripción y la actual', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'po-')); const dir = path.join(home, '.claude/projects/-p'); fs.mkdirSync(dir, { recursive: true });
+  const row = (a: string) => JSON.stringify({ type: 'attachment', attachment: { accountUuid: a, organizationUuid: 'o' } });
+  fs.writeFileSync(path.join(dir, 's1.jsonl'), [row('A'), '{"x":1}', row('B'), '{"accountUuid" roto'].join('\n'));
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'B', organizationUuid: 'o' } }));
+  assert.equal(await sessionAccount('s1', {}, home), 'B/o'); assert.equal(currentAccount({}, home), 'B/o');
+  assert.equal(await sessionAccount('nada', {}, home), undefined); fs.rmSync(home, { recursive: true });
+});
