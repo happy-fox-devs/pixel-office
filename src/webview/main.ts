@@ -213,9 +213,12 @@ function paint() {
 function buttons() { $('stop').hidden = !here?.busy; $<HTMLButtonElement>('send').disabled = !text.value.trim() && !here?.files.length; $('send').hidden = !!here?.busy && $<HTMLButtonElement>('send').disabled; }
 function enter(c: Chat) {
   if (here === c) return;
+  // Lo escrito antes de que cargara la oficina pasa al chat que se abre.
+  const early = here ? '' : text.value;
   if (here) { here.draft = text.value; here.top = atEnd() ? undefined : main.scrollTop; }
   here = c; demo = undefined; inside = undefined; map = false; show(); remote.stop(); closeMenu();
   main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
+  if (early) { c.draft = early; post({ t: 'draft', key: c.row.key, text: early }); }
   text.value = c.draft; grow();
   c.tick(); if (c.top === undefined) toEnd(); else main.scrollTop = c.top;
   paint();
@@ -634,7 +637,7 @@ function on(c: Chat, m: ToView) {
       for (const h of m.helpers) { helped(c, h.helper); const r = c.helpers.get(h.helper.id)!; for (const e of h.log) on(r.chat, e); now(r); }
       replaying = false; c.director = stage; c.working(false);
       for (const li of c.rows.values()) li.classList.remove('run'); c.rows.clear();
-      c.unread = false; c.draft = m.draft; c.top = undefined;
+      c.unread = false; c.draft = (c === here && text.value) || m.draft; c.top = undefined;
       if (c === here) { text.value = c.draft; grow(); toEnd(); paint(); }
       break;
     }

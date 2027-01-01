@@ -28,7 +28,9 @@ try {
   for (let i = 0; i < 4 && !(await panel()); i++) { await icon.click().catch(() => {}); await until('oficina', panel, 8000).catch(() => {}); }
   f = await until('panel', panel);
   const see = s => f.evaluate(q => document.querySelector(q)?.textContent, s);
-  await f.fill('#text', 'hola'); await f.press('#text', 'Enter');
+  // Se escribe cuanto antes: lo que se teclea mientras carga no debe perderse.
+  await f.fill('#text', 'hola'); await until('chat abierto', () => f.$('#chats [role=tab], #chats .tab, #chats button')); await new Promise(r => setTimeout(r, 1000));
+  assert.equal(await f.inputValue('#text'), 'hola'); await f.press('#text', 'Enter');
   await until('animación de la lectura', async () => /Leyendo|Correo/.test(await see('#caption')));
   await until('permiso', () => f.$('.ask .allow')); await f.click('.ask .allow');
   await until('respuesta', async () => /Respuesta de prueba: allow/.test(await see('#log')));
