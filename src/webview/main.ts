@@ -3,7 +3,7 @@ import type { Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Lo
 import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import type { Cache } from '../cache.ts';
-import { Breaks } from './breaks.ts';
+import { Breaks, PATIENCE, Remote } from './breaks.ts';
 import { Director, type Shot } from './director.ts';
 import { ACTS, Office, portrait } from './office.ts';
 
@@ -23,7 +23,7 @@ const CAPTION: Record<Anim, string> = {
   web: 'Navegando', plan: 'Organizando tareas', phone: 'Hablando con un ayudante', book: 'Consultando el manual', coffee: 'Pausa para café', ask: 'Necesito tu respuesta', success: '¡Listo!', fail: 'Algo falló', send: 'Enviándote la respuesta', generic: 'Trabajando',
   smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana',
 };
-const breaks = new Breaks(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const breaks = new Breaks(), remote = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let demo: { list: Anim[]; since: number } | undefined;
 let shown: Shot | undefined, lastFrame = 0;
 
@@ -36,7 +36,14 @@ function frame(now: number) {
   lastFrame = now;
   // Los demás chats también avanzan, para estar al día cuando vuelvas a ellos.
   for (const c of chats.values()) if (c !== here) c.director.tick(now);
-  let shot: Shot = here?.director.tick(now) ?? IDLE;
+  // Una acción larga: descansa con el móvil a la vista hasta que le avisa.
+  const c0 = here, working = c0?.busy && !c0.asks.size && !editing && !demo && !office.changing && !calm;
+  const running = !!c0 && [...c0.rows.values()].some(li => !li.classList.contains('helper'));
+  const call = working ? remote.step(now, { running, stalled: !c0.director.pending && c0.director.age(now) > PATIENCE }) : void remote.stop();
+  // Mientras mira el aviso, lo siguiente espera.
+  let shot: Shot = (call?.phone === 'done' ? undefined : here?.director.tick(now)) ?? IDLE;
+  if (call) shot = call.shot;
+  office.phone = !call ? undefined : call.phone === 'run' ? 'run' : c0!.failed ? 'bad' : 'ok';
   if (editing) shot = IDLE;
   else if (demo) {
     const i = Math.floor((now - demo.since) / 2600);
@@ -49,7 +56,7 @@ function frame(now: number) {
   if (free) shot = breaks.next(now) ?? shot; else breaks.stop();
   shown = shot;
   office.away = !!rest && !editing && !demo;
-  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : shot.label ?? CAPTION[shot.anim];
+  const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
 }
@@ -91,7 +98,7 @@ class Chat {
   director = new Director();
   talk = el('div', 'talk'); askBox = el('div');
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
-  busy = false; unread = false; draft = ''; mode: Mode = 'default'; top?: number;
+  busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
   private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
@@ -158,7 +165,7 @@ function buttons() { $('stop').hidden = !here?.busy; $<HTMLButtonElement>('send'
 function enter(c: Chat) {
   if (here === c) return;
   if (here) { here.draft = text.value; here.top = atEnd() ? undefined : main.scrollTop; }
-  here = c; demo = undefined; closeMenu();
+  here = c; demo = undefined; remote.stop(); closeMenu();
   main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
   text.value = c.draft; grow();
   c.tick(); if (c.top === undefined) toEnd(); else main.scrollTop = c.top;
@@ -373,6 +380,7 @@ function on(c: Chat, m: ToView) {
     }
     case 'end': {
       const li = c.rows.get(m.id); c.rows.delete(m.id);
+      if (!li?.classList.contains('helper')) c.failed = !m.ok;
       if (li) {
         const stick = c === here && atEnd();
         li.classList.remove('run'); li.classList.add(m.ok ? 'ok' : 'bad');

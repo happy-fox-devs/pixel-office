@@ -63,3 +63,7 @@ cambio de cuenta es un **cambio de turno**.
 - Adjuntos: imágenes reducidas a 2000 px; el resto se menciona por ruta. El archivo abierto viaja con las etiquetas `ide_*` y se oculta en el historial.
 - Sin voz: un panel web del editor no tiene acceso al micrófono.
 - Descansos en `src/webview/breaks.ts`: 8 s sentado, 14 s de actividad, sin repetir hasta agotar la lista. Cualquier mensaje los corta.
+
+# v0.7: descanso durante acciones largas
+- Una acción de Claude en marcha más de 10 s (sin contar las de ayudantes) activa `Remote` (`breaks.ts`): descansos con el móvil en un soporte. Al terminar, 1,7 s de aviso con ✓ o ✗ y vuelve a su sitio. Un permiso o una parada lo cortan al momento.
+- El móvil es solo un dibujo; no activa Remote Control de Claude Code.

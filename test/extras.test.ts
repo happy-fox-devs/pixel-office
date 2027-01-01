@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cacheFrom, savedCache } from '../src/cache.ts';
 import { findFiles, ideNote, mention } from '../src/files.ts';
 import { userText } from '../src/transcript.ts';
-import { Breaks, BREAKS } from '../src/webview/breaks.ts';
+import { Breaks, BREAKS, Remote } from '../src/webview/breaks.ts';
 
 test('archivos: primero los que empiezan así', () => {
   assert.deepEqual(findFiles(['src/login.ts', 'src/blog/login/index.ts', 'x/mylogin.ts', 'z.md'], 'LOGIN'), ['src/login.ts', 'x/mylogin.ts', 'src/blog/login/index.ts']);
@@ -27,4 +27,14 @@ test('caché: duración según la respuesta; la lectura la renueva', () => {
   assert.equal(cacheFrom({ input_tokens: 3 }, 9, w), w); assert.equal(cacheFrom(undefined, 9), undefined);
   const row = (timestamp: string, parent: string | null = null) => ({ type: 'assistant', timestamp, parent_tool_use_id: parent, message: { usage: { cache_creation_input_tokens: 1, cache_creation: { ephemeral_1h_input_tokens: 1 } } } });
   assert.equal(savedCache([row('2027-01-01T00:00:00Z'), row('2027-01-01T05:00:00Z', 'ayudante')])!.until, Date.parse('2027-01-01T01:00:00Z'));
+});
+
+test('acción larga: descansa con el móvil, le avisa y vuelve', () => {
+  const r = new Remote(), run = { running: true, stalled: true };
+  assert.equal(r.step(1, { running: true, stalled: false }), undefined);
+  const a = r.step(100, run)!; assert.equal(a.phone, 'run');
+  const d = r.step(200, { running: false, stalled: false })!; assert.equal(d.phone, 'done'); assert.equal(d.shot, a.shot);
+  assert.equal(r.step(1500, run)!.phone, 'done'); assert.equal(r.step(2000, { running: false, stalled: false }), undefined);
+  r.step(3000, run); assert.equal(r.step(3100, { running: true, stalled: false }), undefined, 'acción nueva: vuelve sin aviso');
+  assert.equal(r.step(3200, { running: false, stalled: false }), undefined, 'ya estaba en su sitio');
 });

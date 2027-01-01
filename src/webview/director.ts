@@ -42,6 +42,8 @@ export class Director {
 
   clear() { this.queue = []; this.modal = undefined; }
   get pending() { return this.queue.length; }
+  /** Tiempo que lleva en pantalla la escena actual. */
+  age(now: number) { return now - this.since; }
 
   tick(now: number): Shot {
     if (this.modal) return this.modal;

@@ -383,6 +383,23 @@ export const ACTS: Record<Anim, Act> = {
   generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
 };
 
+/** Móvil en su soporte, con la terminal a distancia. (x, y) es el suelo. */
+function stand(g: G, x: number, y: number, t: number) {
+  x = Math.round(x); y = Math.round(y);
+  rect(g, x - 5, y - 1, 11, 2, 'rgba(50,25,20,.28)'); rect(g, x - 4, y - 3, 9, 2, C.darkL); rect(g, x - 1, y - 6, 3, 4, C.dark);
+  rect(g, x - 6, y - 24, 13, 19, C.ink); rect(g, x - 5, y - 23, 11, 17, '#14181f');
+  for (let i = 0; i < 5; i++) { const n = Math.floor(t / 420) + i; rect(g, x - 4, y - 20 + i * 3, 3 + ((n * 5) % 6), 1, n % 4 ? C.green : C.yellow); }
+  if (Math.floor(t / 500) % 2) rect(g, x + 3, y - 22, 2, 2, C.hoodie);
+}
+/** El aviso, en grande, sobre quien lo mira. */
+function alert(g: G, x: number, y: number, ok: boolean, t: number) {
+  x = Math.round(x + (t < 700 ? (Math.floor(t / 60) % 2 ? 1 : -1) : 0)); y = Math.round(y);
+  rect(g, x - 7, y - 23, 15, 22, C.ink); rect(g, x - 6, y - 22, 13, 20, ok ? '#2f8f5b' : '#8e2430');
+  if (ok) { for (let i = 0; i < 3; i++) rect(g, x - 4 + i, y - 12 + i, 2, 2, C.paper); for (let i = 0; i < 6; i++) rect(g, x - 1 + i, y - 11 - i, 2, 2, C.paper); }
+  else for (let i = 0; i < 7; i++) { rect(g, x - 3 + i, y - 16 + i, 2, 2, C.paper); rect(g, x + 3 - i, y - 16 + i, 2, 2, C.paper); }
+  if (t < 700) for (const d of [-11, 11]) rect(g, x + d, y - 16, 1, 8, C.yellow);
+}
+
 // ───────── Motor ─────────
 export class Office {
   private canvas: HTMLCanvasElement;
@@ -401,7 +418,10 @@ export class Office {
   sky: { five?: number; week?: number; night: boolean } = { night: false };
   /** Se fue a casa: no queda uso. */
   away = false;
+  /** Móvil que vigila una acción larga: en marcha, o avisando de que acabó bien o mal. */
+  phone?: 'run' | 'ok' | 'bad';
   private walking = false;
+  private rang = 0;
   private still: boolean;
   private who = '';
   private look: Look = DEFAULT_LOOK;
@@ -437,7 +457,10 @@ export class Office {
     if (this.absent && !this.away) { this.absent = false; this.pos = { ...DOOR }; this.entered = now; this.arrived = now; }
     if (this.away && !this.absent && !this.shift) { if (this.still) this.absent = true; else this.shift = { who: this.who, look: this.look }; }
     // Caminar hasta el sitio de la animación
-    const goal = this.shift ? DOOR : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
+    const rung = (this.phone === 'ok' || this.phone === 'bad') && !this.shift;
+    if (!rung) this.rang = 0; else this.rang ||= now;
+    // Cuando suena el móvil se queda donde está a mirarlo.
+    const goal = this.shift ? DOOR : rung ? { ...this.pos } : SPOTS[this.act.at], dx = goal.x - this.pos.x, dy = goal.y - this.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.14;
     this.walking = far > 0.5 && far > step;
     if (this.walking) { this.pos.x += (dx / far) * step; this.pos.y += (dy / far) * step; this.arrived = now; } else this.pos = { ...goal };
     if (this.shift && !this.walking) {
@@ -450,21 +473,23 @@ export class Office {
     g.drawImage(this.back, 0, 0);
     if (this.absent) face(g, 'R', 12, 66, 24, 28, 18, '#10121f'); else monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
     if (!this.absent && (leaving || now - this.entered < 500)) door(g, true);
-    if (!this.walking && !leaving) a.under?.(g, t);
-    const sit = a.at === 'desk' && !this.walking && !leaving, desk = SPOTS.desk;
+    if (!this.walking && !leaving && !rung) a.under?.(g, t);
+    const seated = Math.hypot(this.pos.x - SPOTS.desk.x, this.pos.y - SPOTS.desk.y) < 1;
+    const sit = (rung ? seated : a.at === 'desk') && !this.walking && !leaving, desk = SPOTS.desk;
     const [fx, fy] = iso(this.pos.x, this.pos.y);
     const behind = this.pos.x + this.pos.y < desk.x + desk.y;
     const seat = () => { chair(g, desk.x, desk.y, 'base', true); if (!sit) chair(g, desk.x, desk.y, 'back', true); };
     if (!sit && !behind) seat();
-    if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back) chair(g, desk.x, desk.y, 'back', false); }
+    if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back || rung) chair(g, desk.x, desk.y, 'back', false); }
     else if (!empty) { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
-    const pose = a.pose(t);
+    const ring = now - this.rang;
+    const pose: Pose = rung ? { near: [7, -19], far: [-7, -12], hold: 'mobile', eyes: ring < 600 ? 'open' : this.phone === 'ok' ? 'happy' : 'sad', mouth: ring < 600 ? 'open' : this.phone === 'ok' ? 'smile' : 'sad', lift: ring < 220 ? 3 : 0 } : a.pose(t);
     if (empty) { /* entre un turno y otro */ }
     else if (this.walking) person(g, fx, fy, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7 + wave(now, 440, 3), -12], far: [-7 - wave(now, 440, 3), -12] }, this.look);
-    else person(g, fx, fy, { back: !!a.back, flip: !!a.flip, sit }, pose, this.look);
-    if (sit && a.back) chair(g, desk.x, desk.y, 'back', true);
+    else person(g, fx, fy, { back: !!a.back && !rung, flip: !!a.flip && !rung, sit }, pose, this.look);
+    if (sit && a.back && !rung) chair(g, desk.x, desk.y, 'back', true);
     if (!sit && behind) seat();
-    if (!this.walking && !leaving) a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0));
+    if (!this.walking && !leaving) { if (rung) alert(g, fx, fy - 42, this.phone === 'ok', ring); else a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0)); }
     // Luz ambiente; lo que brilla se vuelve a dibujar encima
     const dark = sun >= 1 ? (this.absent ? 0.58 : 0.3) : 0;
     if (dark || sun > 0.6) { g.fillStyle = dark ? `rgba(18,16,58,${dark})` : `rgba(255,120,40,${((sun - 0.6) * 0.32).toFixed(3)})`; g.fillRect(0, 0, W, H); }
@@ -472,6 +497,8 @@ export class Office {
       windowView(g, sun);
       if (this.absent) { const [zx, zy] = iso(84, 30, 34); for (let i = 0; i < 2; i++) { const y = (now / 90 + i * 9) % 18; rect(g, zx + i * 5 + wave(now + i * 500, 1400, 2), zy - y - 8, 1, 1, '#8f95c8'); } }
     }
+    // La pantalla del móvil también brilla de noche. Se coloca donde no tape la actividad.
+    if (this.phone === 'run' && !this.walking && !leaving) { const right = a.at === 'plant'; stand(g, fx + (right ? 22 : -23), fy + (sit ? 5 : 3), now); }
     tv(g, this.sky.five, this.sky.week, now);
     this.present();
   }
