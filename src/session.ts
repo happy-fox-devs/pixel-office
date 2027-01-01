@@ -3,7 +3,7 @@ import { describe, outputText, resultText, summarize } from './actions.ts';
 import { guestOf, memoryNote, needsApproval } from './memory.ts';
 import { cacheFrom, type Cache } from './cache.ts';
 import { toCatalog } from './catalog.ts';
-import type { Helper, Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
+import type { Helper, Job, Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
 
 export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -60,6 +60,10 @@ export class Session {
   private helpers = new Map<string, Helper>();
   /** Tareas en segundo plano, por su id. */
   private back = new Map<string, string>();
+  /** Comandos y vigilantes de segundo plano, también los terminados. */
+  private jobs = new Map<string, Job>();
+  /** Lo que se sabe de cada comando al empezar; puede pasar a segundo plano después. */
+  private begun = new Map<string, Partial<Job>>();
   private lastSent: Content = '';
   private allowSwitch = false;
   private approved?: string;
@@ -105,7 +109,11 @@ export class Session {
   private update(h: Helper, change: Partial<Helper> = {}) { Object.assign(h, change); this.d.emit({ t: 'helper', helper: { ...h } }); }
   /** Cierra los ayudantes que ya no pueden seguir. */
   private dismiss(all: boolean) {
-    if (all && this.back.size) { this.back.clear(); this.d.emit({ t: 'back', names: [] }); }
+    if (all) {
+      this.begun.clear();
+      for (const j of this.jobs.values()) if (j.status === 'work') Object.assign(j, { status: 'stopped', until: Date.now() });
+      if (this.back.size) { this.back.clear(); this.tellBack(); }
+    }
     for (const h of new Set(this.helpers.values())) if (h.status === 'work' && (all || !h.back)) this.update(h, { status: 'stopped', until: Date.now() }); }
   /** A quién pertenece un mensaje; si no se anunció, se deduce de la acción que lo llamó. */
   private helperOf(m: { parent_tool_use_id: string | null; agent_id?: string }): Helper | undefined {
@@ -120,6 +128,18 @@ export class Session {
     return h;
   }
   async stopHelper(id: string) { const h = this.helpers.get(id); if (h?.task && h.status === 'work') try { await this.live?.q.stopTask(h.task); } catch { /* acababa de terminar */ } }
+
+  private tellBack() { this.d.emit({ t: 'back', names: [...this.back.values()], jobs: [...this.jobs.values()].map(j => ({ ...j })) }); }
+  async stopJob(id: string) { if (this.jobs.get(id)?.status === 'work') try { await this.live?.q.stopTask(id); } catch { /* acababa de terminar */ } }
+  /** Lee lo último que escribió una tarea, sin gastar un turno. */
+  async output(id: string) {
+    if (!this.jobs.has(id)) return;
+    try {
+      // El SDK lo ofrece pero aún no lo declara en sus tipos.
+      const o = await (this.live!.q as unknown as { getTaskOutput(id: string): Promise<{ output: string; truncated: boolean }> }).getTaskOutput(id);
+      this.d.emit({ t: 'output', id, text: o.output.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '').replace(/\r\n/g, '\n').replace(/[^\n]*\r(?!\n)/g, ''), cut: o.truncated });
+    } catch { this.d.emit({ t: 'output', id }); }
+  }
 
   private async askAccount(detail: string, epoch: number): Promise<boolean> {
     const a = await this.ask(id => ({ id, kind: 'account', detail }));
@@ -202,15 +222,31 @@ export class Session {
             this.helpers.set(m.task_id, h); this.helpers.set(id, h); this.update(h);
           }
         }
+        else if (m.subtype === 'task_started' && !m.ambient) {
+          const call = this.tools.get(m.tool_use_id ?? ''), command = call?.input?.command, by = this.helpers.get(m.parent_task_id ?? '')?.name;
+          const info: Partial<Job> = { kind: call?.tool === 'Monitor' ? 'watch' : m.task_type === 'local_bash' ? 'command' : 'other', since: Date.now(), ...(command && { command: String(command) }), ...(by && { by }) };
+          this.begun.set(m.task_id, info);
+          const j = this.jobs.get(m.task_id); if (j) { Object.assign(j, info, { status: 'work', until: undefined }); this.tellBack(); } // La lista llegó antes
+        }
         // Llega antes que la lista nueva: aún se sabe si estaba en segundo plano.
+        if (m.subtype === 'task_notification') {
+          this.begun.delete(m.task_id);
+          const j = this.jobs.get(m.task_id);
+          if (j) { Object.assign(j, { status: ({ completed: 'ok', failed: 'bad', stopped: 'stopped' } as const)[m.status], until: Date.now() }); if (!this.back.has(m.task_id)) this.tellBack(); }
+        }
         if (m.subtype === 'task_notification' && this.back.has(m.task_id)) {
-          const name = this.back.get(m.task_id)!; this.back.delete(m.task_id); emit({ t: 'back', names: [...this.back.values()] });
+          const name = this.back.get(m.task_id)!; this.back.delete(m.task_id); this.tellBack();
           if (!m.reason) emit({ t: 'news', ok: m.status === 'completed', text: `${{ completed: 'Terminó', failed: 'Falló', stopped: 'Se detuvo' }[m.status]} «${name}»` });
         }
         if (m.subtype === 'background_tasks_changed') {
           // Lo que desaparece sin aviso lo recoge su propia notificación, si llega.
           const now = new Map(m.tasks.filter(t => !t.ambient).map(t => [t.task_id, t.description] as const));
-          if ([...now.keys()].join() !== [...this.back.keys()].join()) { this.back = now; emit({ t: 'back', names: [...now.values()] }); }
+          if ([...now.keys()].join() !== [...this.back.keys()].join()) {
+            for (const t of m.tasks) if (now.has(t.task_id) && !this.back.has(t.task_id) && t.task_type !== 'local_agent' && !t.subagent_type)
+              this.jobs.set(t.task_id, { kind: t.task_type === 'local_bash' ? 'command' : 'other', since: Date.now(), ...this.begun.get(t.task_id), id: t.task_id, name: t.description, status: 'work' });
+            for (const j of this.jobs.values()) if (j.status === 'work' && !now.has(j.id)) Object.assign(j, { status: 'stopped', until: Date.now() });
+            this.back = now; this.tellBack();
+          }
         }
         if (m.subtype === 'task_progress' || m.subtype === 'task_updated' || m.subtype === 'task_notification') {
           const h = this.helpers.get(m.task_id);
@@ -325,7 +361,7 @@ export class Session {
     this.d.emit({ t: 'mode', mode: this.mode });
     this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
     this.d.emit({ t: 'cache', cache: this.cache });
-    if (this.back.size) this.d.emit({ t: 'back', names: [...this.back.values()] });
+    if (this.back.size || this.jobs.size) this.tellBack();
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
   }
@@ -377,6 +413,7 @@ export class Session {
     this.epoch++;
     this.shutdown();
     this.clearAsks();
+    this.jobs.clear();
     this.setCache(undefined);
     this.id = id; this.allowSwitch = false; this.approved = undefined; this.handedOver = false;
   }

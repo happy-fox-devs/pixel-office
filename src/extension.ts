@@ -293,6 +293,8 @@ class Office implements vscode.WebviewViewProvider {
       case 'share': this.share = m.on; await this.ctx.globalState.update(SHARE, m.on); return this.editorChanged();
       case 'terminal': { const c = this.chat(m.key); return c && this.terminal(this.worker(c.worker), `Claude Code: ${this.worker(c.worker).name}`, m.command); }
       case 'stophelper': return this.chat(m.key)?.session.stopHelper(m.id);
+      case 'stopjob': return this.chat(m.key)?.session.stopJob(m.id);
+      case 'output': return this.chat(m.key)?.session.output(m.id);
       case 'helper': { const c = this.chat(m.key); return c && this.oldHelper(c, m.id); }
       case 'stop': return this.chat(m.key)?.session.stop();
       case 'mode': {

@@ -36,6 +36,11 @@ export interface Helper {
   /** `past`: de un chat guardado; no consta cómo acabó. */
   status: 'work' | 'ok' | 'bad' | 'stopped' | 'past'; since: number; until?: number; tokens?: number;
 }
+/** Un comando o vigilante que sigue en segundo plano. Los ayudantes van aparte. */
+export interface Job {
+  id: string; kind: 'command' | 'watch' | 'other'; name: string; command?: string; /** Ayudante que lo lanzó, si no fue el principal. */ by?: string;
+  status: 'work' | 'ok' | 'bad' | 'stopped'; since: number; until?: number;
+}
 export interface HelperLog { helper: Helper; log: ToView[] }
 
 export interface Question { question: string; header: string; multiSelect: boolean; options: { label: string; description?: string }[] }
@@ -71,7 +76,9 @@ export type ToView =
   /** Texto completo de Claude; sustituye a los trozos. */
   | { t: 'text'; text: string; at?: number }
   /** Lo que sigue en marcha en segundo plano (comandos y ayudantes). */
-  | { t: 'back'; names: string[] }
+  | { t: 'back'; names: string[]; /** Comandos y vigilantes, también los terminados. */ jobs: Job[] }
+  /** El final de lo que lleva escrito una tarea; sin `text`, no se pudo leer. */
+  | { t: 'output'; id: string; text?: string; cut?: boolean }
   /** Algo que estaba en segundo plano terminó. */
   | { t: 'news'; ok: boolean; text: string }
   /** Separador: cambio de turno, resumen, detenido. */
@@ -110,6 +117,6 @@ export type ToHost =
   | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'usage' } | { t: 'continue'; key: string } | { t: 'all'; key: string } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
-  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'stophelper'; key: string; id: string } | { t: 'helper'; key: string; id: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'stophelper'; key: string; id: string } | { t: 'stopjob'; key: string; id: string } | { t: 'output'; key: string; id: string } | { t: 'helper'; key: string; id: string } | { t: 'mode'; key: string; mode: Mode }
   | { t: 'setup'; key: string; setup: Setup } | { t: 'catalog'; key: string } | { t: 'files'; q: string } | { t: 'pick'; key: string } | { t: 'drop'; key: string; uris: string[] } | { t: 'share'; on: boolean } | { t: 'terminal'; key: string; command: string }
   | { t: 'answer'; key: string; id: string; answer: Answer };

@@ -25,7 +25,7 @@
 <section id="helpers" role="dialog" aria-labelledby="htitle" hidden>
   <div class="window">
     <header>
-      <button type="button" id="upmap" class="alt" title="Ver todos los ayudantes" aria-label="Ver todos los ayudantes"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button type="button" id="upmap" class="alt" title="Ver todas las tareas" aria-label="Ver todas las tareas"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
       <h2 id="htitle"></h2>
       <button type="button" id="leave" class="alt" title="Cerrar (Esc)" aria-label="Cerrar"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
     </header>
@@ -35,6 +35,13 @@
       <div class="view"><canvas id="room" role="img" aria-label="Oficina del ayudante"></canvas><p id="hcaption"></p></div>
       <div id="insidelog" tabindex="0" role="log" aria-label="Conversación del ayudante"></div>
       <footer><button type="button" id="dismiss" class="danger">Detener ayudante</button></footer>
+    </div>
+    <div id="job">
+      <p id="jmeta"></p>
+      <pre id="jcommand"></pre>
+      <h3>Salida</h3>
+      <pre id="joutput" tabindex="0" role="log" aria-live="off" aria-label="Salida de la tarea"></pre>
+      <footer><button type="button" id="jstop" class="danger">Detener tarea</button></footer>
     </div>
   </div>
 </section>
@@ -49,8 +56,8 @@
     <div class="bar">
       <button type="button" id="plus" title="Adjuntar" aria-label="Adjuntar"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
       <button type="button" id="slash" title="Comandos y skills (/)" aria-label="Comandos y skills"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.8 5.2 6.2 10.8"/></svg></button>
+      <button type="button" id="crew" title="Ver tareas y ayudantes" aria-expanded="false" hidden></button>
       <button type="button" id="model" title="Modelo y esfuerzo"></button>
-      <button type="button" id="crew" title="Ver a los ayudantes" aria-expanded="false" hidden></button>
       <span id="cache" role="img" hidden></span>
       <button type="button" id="mode" title="Modo de permisos (Mayús+Tab)"></button>
       <button type="button" id="stop" title="Detener (Esc)" aria-label="Detener" hidden><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" fill="currentColor"/></svg></button>

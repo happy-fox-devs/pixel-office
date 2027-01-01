@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import type { Helper, HelperLog, MemoryState, Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
+import type { Helper, Job, HelperLog, MemoryState, Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
 import { helperCast, EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import type { Cache } from '../cache.ts';
@@ -125,7 +125,7 @@ class Chat {
   busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
   helpers = new Map<string, Room>(); private helper?: { look: Look; role: string };
   /** Tareas en segundo plano y el aviso de la última que terminó. */
-  back: string[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number };
+  back: string[] = []; jobs: Job[] = []; pause?: Shot; news?: { ok: boolean; text: string; until: number };
   get writing() { return !!this.live; }
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
@@ -395,10 +395,10 @@ function askCard(c: Chat, a: Ask) {
 /** Un ayudante con su personaje, su conversación y su oficina. */
 interface Room { row: Helper; chat: Chat; look: Look; tint: string; role: string; /** Cuándo vino por el encargo y cuándo volvió con el informe. */ came?: number; back?: number; line?: HTMLElement }
 /** Ventana abierta: una oficina, el mapa o ninguna. */
-let inside: Room | undefined, map = false;
+let inside: Room | undefined, map = false, job: Job | undefined;
 const room = new Office($<HTMLCanvasElement>('room'), calm), log = $('insidelog');
 const thousands = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M` : n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')} mil` : String(n));
-const lasted = (h: Helper) => { if (h.status === 'past') return ''; const s = Math.max(0, Math.round(((h.until ?? Date.now()) - h.since) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+const lasted = (h: Pick<Helper, 'since' | 'until'> & { status: string }) => { if (h.status === 'past') return ''; const s = Math.max(0, Math.round(((h.until ?? Date.now()) - h.since) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 const STATUS = { work: 'Trabajando', ok: 'Terminó', bad: 'Falló', stopped: 'Detenido', past: 'Encargo anterior' };
 const modelName = (id?: string) => id && (catalog()?.models.find(m => m.value !== 'default' && m.id === id)?.name ?? id.replace(/^claude-|-\d{8}$/g, ''));
 const doing = (h: Room) => (h.row.status === 'work' ? [...h.chat.rows.values()].at(-1)?.querySelector('.head')?.textContent || 'Pensando' : STATUS[h.row.status]);
@@ -432,31 +432,33 @@ function doorway(c: Chat, id: string) {
   return d;
 }
 let waiting = '';
-/** Cuántos trabajan ahora, junto al modelo. */
+/** Cuántas tareas y ayudantes siguen en marcha; también abre los terminados. */
 function crew() {
   for (const d of here?.talk.querySelectorAll<HTMLElement>('.doorway') ?? []) (d as any).fill();
-  const n = [...here?.helpers.values() ?? []].filter(h => h.row.status === 'work').length, b = $('crew');
-  b.hidden = !n; b.replaceChildren(svg('M8 7.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2M3 13.6c.4-2.7 2.3-4 5-4s4.6 1.3 5 4'), String(n), el('span', '', n === 1 ? 'ayudante' : 'ayudantes')); b.setAttribute('aria-label', `${plural(n, 'ayudante', 'ayudantes')} trabajando`);
+  const people = [...here?.helpers.values() ?? []].filter(h => h.row.status === 'work').length, tasks = here?.jobs.filter(j => j.status === 'work').length ?? 0, n = people + tasks, b = $('crew');
+  const word = !n ? 'Tareas' : tasks ? (n === 1 ? 'tarea' : 'tareas') : n === 1 ? 'ayudante' : 'ayudantes';
+  b.hidden = !here || (!here.helpers.size && !here.jobs.length); b.classList.toggle('on', n > 0);
+  b.replaceChildren(...(n ? [el('i'), String(n)] : [svg(GLYPH.other)]), el('span', '', word)); b.setAttribute('aria-label', n ? `${n} ${word} en marcha` : 'Tareas terminadas');
   if (waiting && here?.helpers.has(waiting)) { const h = here.helpers.get(waiting)!; waiting = ''; requestAnimationFrame(() => visit(h)); }
 }
 function visit(h: Room) {
-  inside = h; map = false; remoteIn.stop();
+  inside = h; map = false; job = undefined; remoteIn.stop();
   room.seat(h.row.id, h.look, h.tint); log.replaceChildren(h.chat.talk);
   details(); show(); bottom(h.chat); $('leave').focus();
 }
 function show() {
-  $('helpers').hidden = !inside && !map; $('inside').hidden = !inside; $('map').hidden = !map; $('upmap').hidden = !inside;
+  $('helpers').hidden = !inside && !map && !job; $('job').hidden = !job; $('inside').hidden = !inside; $('map').hidden = !map; $('upmap').hidden = !inside && !job;
   $('crew').setAttribute('aria-expanded', String(!$('helpers').hidden));
-  $('htitle').textContent = inside ? inside.row.name : 'Ayudantes';
+  $('htitle').textContent = inside ? inside.row.name : job ? job.name : 'Tareas';
 }
-function leave() { const h = inside; inside = undefined; map = false; show(); if (h?.line?.isConnected) h.line.closest('button')!.focus(); else text.focus(); }
+function leave() { const h = inside; inside = undefined; map = false; job = undefined; show(); if (h?.line?.isConnected) h.line.closest('button')!.focus(); else text.focus(); }
 function details() {
   const h = inside; if (!h) return;
   const r = h.row, m = $('hmeta');
   m.replaceChildren(el('span', `pill ${r.status}`, STATUS[r.status]), ...[lasted(r), r.tokens && `${thousands(r.tokens)} tokens`, h.role, modelName(r.model), r.back && 'En segundo plano'].flatMap(x => (x ? [el('span', 'pill', x)] : [])));
   $('dismiss').hidden = r.status !== 'work' || !r.task;
 }
-function openMap() { inside = undefined; map = true; chart(); show(); $('leave').focus(); }
+function openMap() { inside = undefined; job = undefined; map = true; chart(); show(); $('leave').focus(); }
 /** Árbol: el personaje principal y, debajo, a quién llamó cada uno. */
 function chart() {
   const box = $('map'), c = here; if (!c) return;
@@ -469,8 +471,41 @@ function chart() {
     const ul = el('ul'); for (const h of list) { const li = el('li'); li.append(item(h.look, h.row.name, h.row.status === 'work' ? doing(h) : '', [lasted(h.row), h.row.tokens && `${thousands(h.row.tokens)} tokens`, h.role, modelName(h.row.model)], h.row.status, h.row.status === 'past' ? 'Anterior' : STATUS[h.row.status], () => visit(h), h.row.id), under(h.row.id)); ul.append(li); }
     return ul;
   };
-  box.replaceChildren(item(w.look, c.row.title || 'Chat nuevo', '', [w.name, modelName(c.running)], 'ok', 'En turno', leave), under());
+  const list = c.jobs.length ? el('section', 'jobs') : '';
+  if (list) {
+    list.append(el('h3', '', 'En segundo plano'));
+    // Primero lo que sigue en marcha; dentro de cada grupo, lo más reciente.
+    for (const j of [...c.jobs].sort((a, b) => Number(b.status === 'work') - Number(a.status === 'work') || b.since - a.since)) {
+      const b = button('', 'seat', () => openJob(j)), t = el('span'), i = el('span', 'glyph'); i.append(svg(GLYPH[j.kind]));
+      t.append(el('b', '', j.name)); if (j.command && j.command !== j.name) t.append(el('small', 'now', j.command.replace(/\s+/g, ' ')));
+      t.append(el('small', '', [KIND[j.kind], lasted(j), j.by && `de ${j.by}`].filter(Boolean).join(' · '))); b.append(i, t, el('span', `pill ${j.status}`, jobState(j))); b.dataset.room = j.id; list.append(b);
+    }
+  }
+  box.replaceChildren(item(w.look, c.row.title || 'Chat nuevo', '', [w.name, modelName(c.running)], 'ok', 'En turno', leave), under(), list);
   if (focus) box.querySelector<HTMLElement>(`[data-room="${focus}"]`)?.focus();
+}
+const KIND = { command: 'Comando', watch: 'Vigilante', other: 'Tarea' };
+const GLYPH = { command: 'M3 4.5 6.5 8 3 11.5M8.5 11.5H13', watch: 'M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6', other: 'M3 4h10M3 8h10M3 12h6' };
+const jobState = (j: Job) => (j.status === 'work' ? 'En marcha' : j.status === 'stopped' ? 'Detenida' : STATUS[j.status]);
+/** Cuándo se pidió la última salida; 0 si ya llegó. */
+let polled = 0;
+function readJob(id: string) { if (here) { polled = performance.now(); post({ t: 'output', key: here.row.key, id }); } }
+function openJob(j: Job) {
+  inside = undefined; map = false; job = j; $('joutput').textContent = 'Leyendo…'; $('joutput').className = 'none'; $('jcommand').textContent = j.command ?? ''; $('jcommand').hidden = !j.command;
+  jobbed(); show(); readJob(j.id); $('leave').focus();
+}
+function jobbed() {
+  const j = job; if (!j) return;
+  $('jmeta').replaceChildren(el('span', `pill ${j.status}`, jobState(j)), ...[lasted(j), KIND[j.kind], j.by && `de ${j.by}`].flatMap(x => (x ? [el('span', 'pill', x)] : [])));
+  $('jstop').hidden = j.status !== 'work';
+}
+/** Muestra la salida y sigue el final, salvo que se haya subido a leer. */
+function heard(t?: string, cut?: boolean) {
+  const o = $('joutput'), none = !t?.trim(), stick = o.scrollHeight - o.scrollTop - o.clientHeight < 24;
+  // Si deja de poder leerse, se conserva lo último que se vio.
+  if (t === undefined && !o.classList.contains('none')) return;
+  const s = t === undefined ? 'No se puede leer la salida de esta tarea.' : none ? (job?.status === 'work' ? 'Aún no ha escrito nada.' : 'No escribió nada.') : (cut ? '… (solo el final)\n' : '') + t.trimEnd();
+  o.className = none ? 'none' : ''; if (o.textContent !== s) o.textContent = s; if (stick) o.scrollTop = o.scrollHeight;
 }
 /** Dibuja la oficina abierta; también aquí una acción larga acaba en descanso con el móvil. */
 function peek(t: number) {
@@ -481,7 +516,7 @@ function peek(t: number) {
   room.sky = { ...office.sky, night: false }; room.memory = office.memory; room.draw(shot, t);
   const caption = call?.phone === 'done' ? (h.chat.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim]; if ($('hcaption').textContent !== caption) $('hcaption').textContent = caption;
 }
-setInterval(() => { for (const h of here?.helpers.values() ?? []) if (h.row.status === 'work') { h.chat.tick(); now(h); } if (map) chart(); }, 1000);
+setInterval(() => { for (const h of here?.helpers.values() ?? []) if (h.row.status === 'work') { h.chat.tick(); now(h); } if (map) chart(); if (job?.status === 'work') { jobbed(); if (!polled || performance.now() - polled > 8000) readJob(job.id); } }, 1000);
 
 /** Describe la memoria a quien no ve el dibujo. */
 function remembered(s?: MemoryState) {
@@ -499,7 +534,7 @@ function unfold(li: HTMLElement, node: HTMLElement, open = false) {
 const firstLine = (s: string) => s.split('\n').find(x => x.trim())?.replace(/[#*`]/g, '').trim().slice(0, 160) ?? '';
 
 function on(c: Chat, m: ToView) {
-  if (c === here && !['mode', 'setup', 'history', 'back'].includes(m.t)) demo = undefined;
+  if (c === here && !['mode', 'setup', 'history', 'back', 'output'].includes(m.t)) demo = undefined;
   switch (m.t) {
     case 'mode': c.mode = m.mode; break;
     case 'cache': c.cache = m.cache; if (c === here) cacheClock(); return;
@@ -513,7 +548,12 @@ function on(c: Chat, m: ToView) {
     case 'mark': c.add(el('div', 'mark', m.text)); break;
     case 'delta': c.delta(m.text); return;
     case 'text': c.text(m.text, m.at); break;
-    case 'back': c.back = m.names; c.pause = undefined; return;
+    case 'back': c.back = m.names; c.jobs = m.jobs; c.pause = undefined; if (c !== here) return;
+      if (job) { const j = c.jobs.find(x => x.id === job!.id); if (j) { if (j.status !== 'work' && job.status === 'work') readJob(j.id); job = j; jobbed(); } else leave(); }
+      crew(); if (map) chart(); return;
+    case 'output':
+      if (c !== here || job?.id !== m.id) return;
+      polled = 0; heard(m.text, m.cut); return;
     case 'news':
       c.add(el('div', `news${m.ok ? '' : ' bad'}`, m.text));
       // Si ya está con otra cosa, no lo interrumpe.
@@ -826,7 +866,8 @@ $('duty').onclick = () => staff(!!$('staff').hidden);
 $('past').onclick = () => history(!!$('history').hidden);
 $('find').oninput = listPast;
 $('down').onclick = toEnd;
-$('crew').onclick = () => { if (map || inside) leave(); else openMap(); };
+$('crew').onclick = () => { if (map || inside || job) leave(); else openMap(); };
+$('jstop').onclick = () => { if (here && job) post({ t: 'stopjob', key: here.row.key, id: job.id }); };
 $('upmap').onclick = openMap; $('leave').onclick = leave;
 $('dismiss').onclick = () => { if (here && inside) post({ t: 'stophelper', key: here.row.key, id: inside.row.id }); };
 document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });

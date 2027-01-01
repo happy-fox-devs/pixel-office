@@ -92,3 +92,15 @@ test('segundo plano: avisa al terminar, sea comando o ayudante', async () => {
   assert.deepEqual(r.filter((m: any) => m.t === 'news'), [{ t: 'news', ok: false, text: 'Falló «Revisar»' }, { t: 'news', ok: true, text: 'Terminó «npm test»' }]);
   assert.deepEqual(r.filter((m: any) => m.t === 'back').map((m: any) => m.names), [['npm test'], ['npm test', 'Revisar'], ['npm test'], []]);
 });
+
+test('segundo plano: comandos y vigilantes se listan, se leen y se detienen', async () => {
+  const sys = (subtype: string, x: any) => ({ type: 'system', subtype, ...x }), tool = (id: string, name: string, input: any) => ({ type: 'tool_use', id, name, input });
+  const list = (...ids: string[]) => sys('background_tasks_changed', { tasks: ids.map(i => ({ task_id: i, description: `tarea ${i}`, task_type: i === 'g' ? 'local_agent' : 'local_bash' })) });
+  const r = await run([say(null, tool('u1', 'Bash', { command: 'npm run dev' }), tool('u2', 'Monitor', { command: 'tail -f x' })), sys('task_started', { task_id: 'a', tool_use_id: 'u1', task_type: 'local_bash', description: 'x' }), list('a', 'g'),
+    list('a', 'b', 'g'), sys('task_started', { task_id: 'b', tool_use_id: 'u2', task_type: 'local_bash', description: 'y' }), sys('task_notification', { task_id: 'a', status: 'failed' }), list('b'), end]);
+  const jobs = () => (r.out.filter(m => m.t === 'back').at(-1) as any).jobs.map((j: any) => [j.id, j.kind, j.command, j.status]);
+  assert.deepEqual(jobs(), [['a', 'command', 'npm run dev', 'bad'], ['b', 'watch', 'tail -f x', 'work']]);
+  await r.s.stopJob('a'); await r.s.stopJob('b'); assert.deepEqual(r.stopped, ['b']);
+  await r.s.output('b'); await r.s.output('nadie'); assert.deepEqual(r.out.filter(m => m.t === 'output'), [{ t: 'output', id: 'b' }], 'sin lector, lo dice');
+  r.s.dispose(); assert.equal((r.out.filter(m => m.t === 'back').at(-1) as any).jobs[1].status, 'stopped');
+});
