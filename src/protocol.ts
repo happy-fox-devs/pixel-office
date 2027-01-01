@@ -5,10 +5,12 @@ import type { Usage } from './usage.ts';
 export type Anim =
   | 'idle' | 'mail' | 'readmail' | 'think' | 'search' | 'edit' | 'create' | 'terminal' | 'web'
   | 'plan' | 'phone' | 'book' | 'coffee' | 'ask' | 'success' | 'fail' | 'send' | 'generic'
+  // Memoria del proyecto
+  | 'recall' | 'remember' | 'tidy' | 'pile' | 'audit'
   // Descansos, cuando no hay trabajo
   | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze';
 
-export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear' | 'game';
+export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear' | 'game' | 'memory';
 export interface ScreenLine { k: '+' | '-' | ' ' | '$' | '*'; t: string }
 export interface Screen { app: ScreenApp; title: string; lines: ScreenLine[] }
 
@@ -19,9 +21,22 @@ export interface Action {
   screen: Screen;
   /** La herramienta no tiene animación propia. */
   missing?: boolean;
-  /** La hace un ayudante (subagente). */
-  helper?: boolean;
 }
+
+/** Memoria instalada en la carpeta. `hooks`: Claude la consulta solo en cada mensaje. */
+export interface MemoryState { count: number; /** De qué tipo son los primeros recuerdos. */ types: string[]; /** Archivos editados desde la última auditoría. */ pending: number; hooks: boolean }
+export interface MemoryNote { kind: 'ready' | 'recall' | 'nudge'; label: string; items: { title: string; path: string; type?: string; /** Puede estar desactualizado. */ stale?: boolean }[] }
+/** Agentes de la memoria: cada uno tiene su personaje. */
+export type GuestKind = 'auditor' | 'archivist' | 'worker' | 'fast' | 'deep';
+
+/** Un ayudante (subagente): trabaja en su propia oficina. `id` es la acción que lo llamó. */
+export interface Helper {
+  id: string; task?: string; /** Ayudante que lo llamó, si no fue el principal. */ parent?: string;
+  name: string; type: string; kind?: GuestKind; prompt: string; model?: string; back: boolean;
+  /** `past`: de un chat guardado; no consta cómo acabó. */
+  status: 'work' | 'ok' | 'bad' | 'stopped' | 'past'; since: number; until?: number; tokens?: number;
+}
+export interface HelperLog { helper: Helper; log: ToView[] }
 
 export interface Question { question: string; header: string; multiSelect: boolean; options: { label: string; description?: string }[] }
 export type Ask =
@@ -61,6 +76,10 @@ export type ToView =
   | { t: 'wait'; label: string }
   | { t: 'action'; action: Action }
   | { t: 'end'; id: string; ok: boolean; denied?: boolean; summary: string; output?: string }
+  | { t: 'memory'; note: MemoryNote }
+  | { t: 'helper'; helper: Helper }
+  /** Algo que pasa en la oficina de un ayudante. */
+  | { t: 'in'; id: string; m: ToView }
   | { t: 'ask'; ask: Ask }
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean; /** Lo cortó el límite del plan. */ limit?: boolean }
@@ -68,13 +87,14 @@ export type ToView =
   | { t: 'cache'; cache?: Cache }
   /** `running` es el modelo que respondió de verdad. */
   | { t: 'setup'; setup: Setup; running?: string }
-  | { t: 'history'; log: ToView[]; /** Cuántos eventos anteriores no se enviaron. */ more: number; draft: string };
+  | { t: 'history'; log: ToView[]; /** Cuántos eventos anteriores no se enviaron. */ more: number; draft: string; helpers: HelperLog[] };
 /** Mensajes de la oficina entera. */
 export type OfficeMsg =
   | { t: 'office'; workers: WorkerRow[]; chats: ChatRow[]; active: string }
   | { t: 'sessions'; rows: SessionRow[] }
   | { t: 'config'; sound: boolean }
   | { t: 'demo' }
+  | { t: 'memory'; state?: MemoryState }
   | { t: 'catalog'; worker: string; catalog?: Catalog }
   | { t: 'files'; q: string; rows: string[] }
   | { t: 'attach'; key: string; items: Attachment[] }
@@ -86,6 +106,6 @@ export type ToHost =
   | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'usage' } | { t: 'continue'; key: string } | { t: 'all'; key: string } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
   | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
-  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'mode'; key: string; mode: Mode }
+  | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'stophelper'; key: string; id: string } | { t: 'helper'; key: string; id: string } | { t: 'mode'; key: string; mode: Mode }
   | { t: 'setup'; key: string; setup: Setup } | { t: 'catalog'; key: string } | { t: 'files'; q: string } | { t: 'pick'; key: string } | { t: 'drop'; key: string; uris: string[] } | { t: 'share'; on: boolean } | { t: 'terminal'; key: string; command: string }
   | { t: 'answer'; key: string; id: string; answer: Answer };

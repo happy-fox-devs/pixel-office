@@ -1,8 +1,9 @@
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { describe, outputText, summarize } from './actions.ts';
+import { describe, outputText, resultText, summarize } from './actions.ts';
+import { guestOf, memoryNote, needsApproval } from './memory.ts';
 import { cacheFrom, type Cache } from './cache.ts';
 import { toCatalog } from './catalog.ts';
-import type { Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
+import type { Helper, Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
 
 export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
@@ -12,6 +13,8 @@ export interface SessionDeps {
   env?: () => NodeJS.ProcessEnv;
   emit: (m: ToView) => void;
   exists: (p: string) => boolean;
+  /** ¿Hay memoria del proyecto instalada en la carpeta? */
+  memory?: () => boolean;
   currentAccount: () => string | undefined;
   sessionAccount: (id: string) => Promise<string | undefined>;
   /** Uso del plan que acompaña a las respuestas. */
@@ -53,6 +56,8 @@ export class Session {
   private live?: Live;
   private tools = new Map<string, { tool: string; input: any; denied?: boolean }>();
   private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
+  /** Ayudantes de este proceso, por su tarea y por la acción que los llamó. */
+  private helpers = new Map<string, Helper>();
   private lastSent: Content = '';
   private allowSwitch = false;
   private approved?: string;
@@ -94,6 +99,24 @@ export class Session {
     this.live!.inbox.push(text);
   }
 
+  private get memory() { return !!this.d.memory?.(); }
+  private update(h: Helper, change: Partial<Helper> = {}) { Object.assign(h, change); this.d.emit({ t: 'helper', helper: { ...h } }); }
+  /** Cierra los ayudantes que ya no pueden seguir. */
+  private dismiss(all: boolean) { for (const h of new Set(this.helpers.values())) if (h.status === 'work' && (all || !h.back)) this.update(h, { status: 'stopped', until: Date.now() }); }
+  /** A quién pertenece un mensaje; si no se anunció, se deduce de la acción que lo llamó. */
+  private helperOf(m: { parent_tool_use_id: string | null; agent_id?: string }): Helper | undefined {
+    const id = m.parent_tool_use_id;
+    if (!id) return;
+    let h = this.helpers.get(id) ?? this.helpers.get(m.agent_id ?? '');
+    if (!h) {
+      const i = this.tools.get(id)?.input ?? {};
+      h = { id, name: String(i.description ?? i.skill ?? 'Encargo'), type: String(i.subagent_type ?? ''), kind: this.memory ? guestOf(i.subagent_type) : undefined, prompt: String(i.prompt ?? ''), back: false, status: 'work', since: Date.now() };
+      this.helpers.set(id, h); this.update(h);
+    }
+    return h;
+  }
+  async stopHelper(id: string) { const h = this.helpers.get(id); if (h?.task && h.status === 'work') try { await this.live?.q.stopTask(h.task); } catch { /* acababa de terminar */ } }
+
   private async askAccount(detail: string, epoch: number): Promise<boolean> {
     const a = await this.ask(id => ({ id, kind: 'account', detail }));
     if (epoch !== this.epoch) return false;
@@ -114,7 +137,7 @@ export class Session {
       prompt: live.inbox,
       options: {
         cwd: this.d.cwd, env, pathToClaudeCodeExecutable: exe, resume: this.id, permissionMode: this.mode, model: this.setup.model, effort: this.setup.effort,
-        systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], includePartialMessages: true,
+        systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], includePartialMessages: true, includeHookEvents: this.memory, forwardSubagentText: true,
         stderr: s => { live.stderr = (live.stderr + s).slice(-4000); },
         canUseTool: this.canUseTool,
         ...(this.allowSwitch ? { extraArgs: { 'allow-account-switch': null } } : {}),
@@ -132,6 +155,7 @@ export class Session {
     if (this.live !== live) return;
     this.live = undefined;
     this.clearAsks();
+    this.dismiss(true);
     if (live.stopped) return;
     this.fail([live.stderr.trim(), failure].filter(Boolean).join('\n') || 'Claude Code se cerró inesperadamente.');
   }
@@ -165,20 +189,37 @@ export class Session {
         }
         if (m.subtype === 'compact_boundary') this.setCache(undefined);
         if (m.subtype === 'compact_boundary') emit({ t: 'mark', text: 'Conversación resumida para liberar espacio' });
+        if (m.subtype === 'hook_response' && this.memory) { const note = memoryNote(m.hook_event, m.stdout); if (note) emit({ t: 'memory', note }); }
+        if (m.subtype === 'task_started' && (m.task_type === 'local_agent' || m.subagent_type) && !m.ambient) {
+          const old = this.helpers.get(m.task_id), id = m.tool_use_id ?? m.task_id;
+          if (old) { this.helpers.set(id, old); this.update(old, { status: 'work', until: undefined, back: !!m.is_backgrounded }); } // Se le pidió seguir
+          else {
+            const h: Helper = { id, task: m.task_id, parent: this.helpers.get(m.parent_task_id ?? '')?.id, name: m.description, type: m.subagent_type ?? '', kind: this.memory ? guestOf(m.subagent_type) : undefined, prompt: m.prompt ?? '', back: !!m.is_backgrounded, status: 'work', since: Date.now() };
+            this.helpers.set(m.task_id, h); this.helpers.set(id, h); this.update(h);
+          }
+        }
+        if (m.subtype === 'task_progress' || m.subtype === 'task_updated' || m.subtype === 'task_notification') {
+          const h = this.helpers.get(m.task_id);
+          if (!h) break;
+          if (m.subtype === 'task_progress') this.update(h, { tokens: m.usage.total_tokens });
+          else if (m.subtype === 'task_updated') { if (m.patch.is_backgrounded) this.update(h, { back: true }); }
+          else this.update(h, { status: ({ completed: 'ok', failed: 'bad', stopped: 'stopped' } as const)[m.status], until: Date.now(), tokens: m.usage?.total_tokens ?? h.tokens });
+        }
         if (m.subtype === 'api_retry') emit({ t: 'wait', label: 'El servicio está ocupado; reintentando' });
         break;
       case 'rate_limit_event': this.d.onLimits?.(m.rate_limit_info); break;
       case 'assistant': {
-        live.busy = true;
+        const helper = this.helperOf(m), to = helper ? (x: ToView) => emit({ t: 'in', id: helper.id, m: x }) : emit;
+        // Un ayudante en segundo plano no mantiene ocupado al principal.
+        if (!helper) live.busy = true; else if (m.message.model && m.message.model !== helper.model && !m.message.model.startsWith('<')) this.update(helper, { model: m.message.model });
         if (m.error === 'rate_limit' && m.parent_tool_use_id === null) live.limited = true;
-        const helper = m.parent_tool_use_id !== null;
         if (!helper) this.setCache(cacheFrom(m.message.usage, Date.now(), this.cache));
         for (const b of m.message.content) {
-          if (b.type === 'text' && !helper && b.text.trim()) { live.lastText = b.text; emit({ t: 'text', text: b.text }); }
+          if (b.type === 'text' && b.text.trim()) { if (!helper) live.lastText = b.text; to({ t: 'text', text: b.text }); }
           else if (b.type === 'tool_use') {
             const known = this.tools.get(b.id);
             this.tools.set(b.id, { tool: b.name, input: b.input, denied: known?.denied });
-            emit({ t: 'action', action: { ...describe(b.name, b.input as any, b.id, cwd, exists), helper } });
+            to({ t: 'action', action: describe(b.name, b.input as any, b.id, cwd, exists, this.memory) });
           }
         }
         break;
@@ -186,17 +227,20 @@ export class Session {
       case 'stream_event':
         if (m.parent_tool_use_id === null && m.event.type === 'content_block_delta' && m.event.delta.type === 'text_delta') emit({ t: 'delta', text: m.event.delta.text });
         break;
-      case 'user':
+      case 'user': {
+        const helper = this.helperOf(m);
         if (!Array.isArray(m.message.content)) break;
         for (const b of m.message.content) {
           if (b.type !== 'tool_result') continue;
           const t = this.tools.get(b.tool_use_id);
           if (!t) continue;
           this.tools.delete(b.tool_use_id);
-          const ok = !b.is_error;
-          emit({ t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : summarize(t.tool, t.input, b.content, ok), output: t.denied ? undefined : outputText(t.tool, b.content) });
+          const wait = needsApproval(t.tool, t.input, resultText(b.content)), ok = !b.is_error || wait;
+          const end: ToView = { t: 'end', id: b.tool_use_id, ok, denied: t.denied, summary: t.denied ? 'No lo permitiste' : wait ? 'Falta tu aprobación' : summarize(t.tool, t.input, b.content, ok), output: t.denied ? undefined : outputText(t.tool, b.content) };
+          emit(helper ? { t: 'in', id: helper.id, m: end } : end);
         }
         break;
+      }
       case 'result': {
         const text = (m.subtype === 'success' ? m.result : m.errors.join('\n')) || live.lastText;
         const said = !!live.lastText;
@@ -204,6 +248,7 @@ export class Session {
         const limited = live.limited; live.limited = false;
         live.busy = !!(m.queued_turn_count);
         this.clearAsks();
+        this.dismiss(false);
         if (live.stopped) { live.stopped = false; emit({ t: 'done', status: 'stopped', text: 'Me detuve.' }); }
         else if (m.is_error) this.fail(text || 'Algo salió mal.', limited);
         else {
@@ -226,9 +271,9 @@ export class Session {
       const a = await this.ask(id => ({ id, kind: 'plan', plan: String(input.plan ?? '') }), signal);
       return a.allow ? { behavior: 'allow', updatedInput: input } : this.deny(o.toolUseID, tool, input, a.feedback || 'El usuario quiere seguir ajustando el plan.');
     }
-    const look = describe(tool, input, o.toolUseID, this.d.cwd, this.d.exists);
+    const look = describe(tool, input, o.toolUseID, this.d.cwd, this.d.exists, this.memory);
     const updates = o.suppressAlwaysAllowRule ? undefined : o.suggestions;
-    const reason = [o.agentID ? 'Lo pide un ayudante.' : '', o.decisionReason ?? '', o.blockedPath ? `Fuera del proyecto: ${o.blockedPath}` : ''].filter(Boolean).join(' ');
+    const reason = [o.agentID ? `Lo pide ${this.helpers.has(o.agentID) ? `el ayudante «${this.helpers.get(o.agentID)!.name}»` : 'un ayudante'}.` : '', o.decisionReason ?? '', o.blockedPath ? `Fuera del proyecto: ${o.blockedPath}` : ''].filter(Boolean).join(' ');
     const a = await this.ask(id => ({ id, kind: 'permission', title: look.label, screen: look.screen, reason: reason || undefined, always: alwaysLabel(updates) }), signal);
     if (!a.allow) return this.deny(o.toolUseID, tool, input, a.feedback ? `El usuario lo rechazó y dijo: ${a.feedback}` : 'El usuario rechazó esta acción.');
     return { behavior: 'allow', updatedInput: input, ...(a.always && updates ? { updatedPermissions: updates } : {}) };
@@ -325,6 +370,7 @@ export class Session {
     const live = this.live;
     this.live = undefined;
     this.tools.clear();
+    this.dismiss(true); this.helpers.clear();
     live?.inbox.close();
     live?.q.close();
   }

@@ -3,17 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getSessionMessages, listSessions, query } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionMessages, getSubagentMessages, listSessions, listSubagents, query } from '@anthropic-ai/claude-agent-sdk';
 import { accountEmail, accountEnv, currentAccount, prepareAccount, removeAccount, sessionAccount } from './account.ts';
 import { locateClaude } from './locate.ts';
 import { cleanWorker, DEFAULT_LOOK } from './look.ts';
 import { savedCache } from './cache.ts';
 import { askCatalog } from './catalog.ts';
 import { findFiles, ideNote, mention, type Open } from './files.ts';
-import type { Attachment, Catalog, Mode, OfficeMsg, Setup, ToHost, ToView, Worker } from './protocol.ts';
+import type { Attachment, Catalog, HelperLog, Mode, OfficeMsg, Setup, ToHost, ToView, Worker } from './protocol.ts';
 import { Session } from './session.ts';
 import { shortPath } from './actions.ts';
 import { toEvents } from './transcript.ts';
+import { guestOf, hasMemory, memoryState } from './memory.ts';
 import { askUsage } from './meter.ts';
 import { exhausted, fromEvent, pctNow, when, type Usage } from './usage.ts';
 
@@ -24,7 +25,7 @@ const config = () => vscode.workspace.getConfiguration('pixelOffice');
 const findClaude = () => locateClaude(config().get('claudePath', ''), vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath);
 const mainDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
-interface Chat { key: string; worker: string; title: string; session: Session; /** Lo mostrado en la bitácora, por si el panel se vuelve a crear. */ log: ToView[]; draft: string; /** Se quedó a medias por el límite. */ paused?: boolean }
+interface Chat { key: string; worker: string; title: string; session: Session; /** Lo mostrado en la bitácora, por si el panel se vuelve a crear. */ log: ToView[]; /** Lo que pasó en la oficina de cada ayudante. */ helpers: Map<string, HelperLog>; draft: string; /** Se quedó a medias por el límite. */ paused?: boolean }
 
 class Office implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
@@ -44,6 +45,8 @@ class Office implements vscode.WebviewViewProvider {
   private fresh = new Map<string, Promise<void>>();
   private files?: { at: number; list: Promise<string[]> };
   private share: boolean;
+  private memory = '';
+  private memoryTimer?: NodeJS.Timeout;
 
   constructor(ctx: vscode.ExtensionContext, bar: vscode.StatusBarItem) {
     this.ctx = ctx; this.bar = bar;
@@ -113,10 +116,10 @@ class Office implements vscode.WebviewViewProvider {
 
   // ── Chats ──
   private addChat(worker: string, session?: string, title = ''): Chat {
-    const chat = { key: randomUUID(), worker: this.worker(worker).id, title, log: [], draft: '' } as unknown as Chat;
+    const chat = { key: randomUUID(), worker: this.worker(worker).id, title, log: [], helpers: new Map(), draft: '' } as unknown as Chat;
     const env = () => this.env(this.worker(chat.worker));
     chat.session = new Session({
-      query, cwd: this.cwd, claudePath: findClaude, exists: fs.existsSync, env,
+      query, cwd: this.cwd, claudePath: findClaude, exists: fs.existsSync, env, memory: () => hasMemory(this.cwd),
       currentAccount: () => currentAccount(env()),
       sessionAccount: id => sessionAccount(id), // El historial es común a todas las cuentas.
       onLimits: i => { const k = this.meterKey(this.worker(chat.worker)); this.saveUsage(k, fromEvent(i, this.usage[k], Date.now())); },
@@ -161,11 +164,24 @@ class Office implements vscode.WebviewViewProvider {
     }
     this.post({ t: 'attach', key, items });
   }
+  watchMemory(): vscode.Disposable[] {
+    return ['.recall', '.recall/{nodes,local}/*', '.recall/index.json', '.claude/settings*.json'].flatMap(p => {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(this.cwd), p)), f = () => this.memoryChanged();
+      return [w, w.onDidCreate(f), w.onDidChange(f), w.onDidDelete(f)];
+    });
+  }
+  /** La memoria se puede instalar, quitar o cambiar con la oficina abierta. */
+  memoryChanged(now = false) {
+    clearTimeout(this.memoryTimer);
+    this.memoryTimer = setTimeout(() => { const state = memoryState(this.cwd), k = JSON.stringify(state) ?? ''; if (now || k !== this.memory) { this.memory = k; this.post({ t: 'memory', state }); } }, now ? 0 : 250);
+  }
   private chat(key: string) { return this.chats.find(c => c.key === key); }
 
   private fromChat(chat: Chat, m: ToView) {
     if (m.t === 'user' && !chat.title) { chat.title = m.text.replace(/\s+/g, ' ').slice(0, 60); this.sync(); }
-    if (['user', 'wait', 'text', 'mark', 'action', 'end', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 6000) chat.log.splice(0, 1000); }
+    if (['user', 'wait', 'text', 'mark', 'action', 'end', 'memory', 'done'].includes(m.t)) { chat.log.push(m); if (chat.log.length > 6000) chat.log.splice(0, 1000); }
+    if (m.t === 'helper') { const h = chat.helpers.get(m.helper.id); if (h) h.helper = m.helper; else chat.helpers.set(m.helper.id, { helper: m.helper, log: [] }); }
+    if (m.t === 'in') { const l = chat.helpers.get(m.id)?.log; l?.push(m.m); if (l && l.length > 3000) l.splice(0, 500); }
     this.post({ t: 'chat', key: chat.key, m });
     if (m.t === 'user') chat.paused = false;
     if (m.t === 'done') { chat.paused = m.limit; this.sync(); void this.sendSessions(); void this.measure(MINUTE); }
@@ -194,7 +210,7 @@ class Office implements vscode.WebviewViewProvider {
     this.sync();
   }
   stop() { return this.chat(this.active)?.session.stop(); }
-  dispose() { clearInterval(this.clock); for (const c of this.chats) c.session.dispose(); }
+  dispose() { clearInterval(this.clock); clearTimeout(this.memoryTimer); for (const c of this.chats) c.session.dispose(); }
 
   private async loadHistory(c: Chat, all = false) {
     const id = c.session.id;
@@ -202,7 +218,7 @@ class Office implements vscode.WebviewViewProvider {
       let old: ToView[] = [];
       try { 
         const rows = await getSessionMessages(id, { dir: this.cwd });
-        old = toEvents(rows, this.cwd);
+        old = toEvents(rows, this.cwd, hasMemory(this.cwd));
         // La caché es de cada cuenta: tras un cambio de turno no sirve.
         if (c.session.id === id && !c.session.handedOver) c.session.cache ??= savedCache(rows as Parameters<typeof savedCache>[0]);
       } catch { /* se trata como borrado */ }
@@ -211,8 +227,28 @@ class Office implements vscode.WebviewViewProvider {
       if (old.length) c.log.unshift(...old); else if (!c.session.busy) { c.session.reset(); c.title = ''; }
     }
     const from = all ? 0 : Math.max(0, c.log.length - PAGE);
-    this.post({ t: 'chat', key: c.key, m: { t: 'history', log: c.log.slice(from), more: from, draft: c.draft } });
+    this.post({ t: 'chat', key: c.key, m: { t: 'history', log: c.log.slice(from), more: from, draft: c.draft, helpers: [...c.helpers.values()] } });
     c.session.replay();
+  }
+
+  /** Ayudante de un chat guardado: su conversación vive en un archivo aparte. */
+  private async oldHelper(c: Chat, id: string) {
+    const session = c.session.id, known = c.helpers.get(id);
+    if (known || !session) return;
+    let input: any, found: ToView[] = [];
+    try {
+      const dir = { dir: this.cwd };
+      for (const m of await getSessionMessages(session, dir)) { const b = (m.message as any)?.content; if (Array.isArray(b)) input ??= b.find((x: any) => x?.type === 'tool_use' && x.id === id)?.input; }
+      for (const agent of await listSubagents(session, dir)) {
+        const rows = await getSubagentMessages(session, agent, dir), first = (rows[0]?.message as any)?.content;
+        if (!input?.prompt || (typeof first === 'string' ? first : first?.find?.((b: any) => b?.type === 'text')?.text) !== input.prompt) continue;
+        found = toEvents(rows.slice(1).map(m => ({ ...m, parent_tool_use_id: null })) as Parameters<typeof toEvents>[0], this.cwd, hasMemory(this.cwd)); break;
+      }
+    } catch { /* ya no está */ }
+    if (c.session.id !== session) return;
+    const now = Date.now();
+    this.fromChat(c, { t: 'helper', helper: { id, name: String(input?.description ?? 'Encargo'), type: String(input?.subagent_type ?? ''), kind: hasMemory(this.cwd) ? guestOf(input?.subagent_type) : undefined, prompt: String(input?.prompt ?? ''), back: false, status: 'past', since: now, until: now } });
+    for (const m of found.length ? found : [{ t: 'mark', text: 'Su conversación ya no está guardada' } as ToView]) this.fromChat(c, { t: 'in', id, m });
   }
 
   private async receive(m: ToHost): Promise<unknown> {
@@ -220,7 +256,7 @@ class Office implements vscode.WebviewViewProvider {
       case 'ready':
         this.ready = true;
         this.post({ t: 'config', sound: config().get('sound', true) });
-        this.sync(); this.editorChanged();
+        this.sync(); this.editorChanged(); this.memoryChanged(true);
         for (const k of Object.keys(this.catalogs)) this.saveCatalog(k);
         await Promise.all(this.chats.map(c => this.loadHistory(c)));
         this.sync();
@@ -255,6 +291,8 @@ class Office implements vscode.WebviewViewProvider {
       case 'drop': return this.attach(m.key, m.uris.map(u => vscode.Uri.parse(u)).filter(u => u.scheme === 'file').slice(0, 20));
       case 'share': this.share = m.on; await this.ctx.globalState.update(SHARE, m.on); return this.editorChanged();
       case 'terminal': { const c = this.chat(m.key); return c && this.terminal(this.worker(c.worker), `Claude Code: ${this.worker(c.worker).name}`, m.command); }
+      case 'stophelper': return this.chat(m.key)?.session.stopHelper(m.id);
+      case 'helper': { const c = this.chat(m.key); return c && this.oldHelper(c, m.id); }
       case 'stop': return this.chat(m.key)?.session.stop();
       case 'mode': {
         const c = this.chat(m.key);
@@ -295,7 +333,7 @@ class Office implements vscode.WebviewViewProvider {
         if (there) { this.active = there.key; return this.sync(); }
         const now = this.chat(this.active)!;
         const c = now.session.id || now.session.busy || now.title ? this.addChat(now.worker) : now;
-        c.session.reset(m.id); c.log = [];
+        c.session.reset(m.id); c.log = []; c.helpers.clear();
         c.title = (await this.sessionRows()).find(r => r.id === m.id)?.title.slice(0, 60) ?? 'Chat anterior';
         this.active = c.key; this.sync();
         await this.loadHistory(c);
@@ -394,6 +432,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.window.onDidChangeActiveTextEditor(() => office.editorChanged()),
     vscode.window.onDidChangeTextEditorSelection(() => office.editorChanged()),
     vscode.window.onDidCloseTerminal(() => office.refresh()),
+    ...office.watchMemory(),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('pixelOffice.sound')) office.post({ t: 'config', sound: config().get('sound', true) }); }),
   );
 }

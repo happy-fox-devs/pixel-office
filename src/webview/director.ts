@@ -6,6 +6,7 @@ export interface Shot { anim: Anim; screen?: Screen; min?: number; label?: strin
 const MIN: Partial<Record<Anim, number>> = {
   mail: 1300, readmail: 1400, think: 500, search: 1500, plan: 1700, edit: 1500, create: 1700, terminal: 1200,
   web: 1400, phone: 1400, book: 1400, generic: 1200, fail: 1500, send: 1700, success: 1700, coffee: 800, idle: 0,
+  recall: 2200, remember: 2200, tidy: 1800, pile: 2000, audit: 2200,
 };
 /** Nunca se descartan: cuentan el principio y el final de la historia. */
 const KEEP = new Set<Anim>(['mail', 'readmail', 'send', 'success', 'idle']);

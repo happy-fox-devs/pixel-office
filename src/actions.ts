@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { guestOf, memoryCommand, option } from './memory.ts';
 import type { Action, Anim, Screen, ScreenApp, ScreenLine } from './protocol.ts';
 
 type Input = Record<string, any>;
@@ -70,8 +71,38 @@ LOOKS.PowerShell = LOOKS.Bash;
 LOOKS.BashOutput = LOOKS.TaskOutput;
 LOOKS.KillShell = LOOKS.TaskStop;
 
-export function describe(tool: string, input: Input, id: string, cwd: string, exists: (p: string) => boolean = () => false): Action {
-  const look = Object.hasOwn(LOOKS, tool) ? LOOKS[tool](input ?? {}, { rel: p => shortPath(p, cwd), exists }) : undefined;
+const MEMORY: Record<string, (rest: string) => [Anim, string]> = {
+  query: r => ['recall', `Consultando la memoria: «${cut(option(r), 50)}»`],
+  pinned: () => ['recall', 'Consultando los recuerdos fijados'], stats: () => ['recall', 'Contando los recuerdos'], log: () => ['recall', 'Consultando el diario de la memoria'],
+  recurring: () => ['recall', 'Buscando errores que se repiten'], pending: () => ['pile', 'Revisando qué falta por auditar'],
+  write: r => ['remember', option(r, 'type') === 'state' ? 'Guardando por dónde va el trabajo' : `Guardando en la memoria: «${cut(option(r, 'title'), 60)}»`],
+  restore: r => ['remember', `Recuperando el recuerdo ${cut(option(r), 50)}`], 'audit-record': () => ['remember', 'Archivando la auditoría'],
+  supersede: r => ['tidy', `Jubilando el recuerdo ${cut(option(r), 50)}`], undo: r => ['tidy', `Retirando el recuerdo ${cut(option(r), 50)}`],
+  verify: () => ['tidy', 'Comprobando que los recuerdos siguen vigentes'], reindex: () => ['tidy', 'Reordenando la memoria'], gc: () => ['tidy', 'Limpiando la memoria'],
+};
+const AGENTS = { auditor: 'Enviando a auditar', archivist: 'Encargando el archivo del proyecto', worker: 'Encargando trabajo', fast: 'Encargando un recado rápido', deep: 'Encargando un problema difícil' };
+/** Acciones de la memoria del proyecto. Solo se llama si está instalada. */
+function memoryLook(tool: string, i: Input, rel: (p: string) => string): Look | undefined {
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    const c = memoryCommand(str(i.command));
+    if (!c) return;
+    const [anim, label] = MEMORY[c.name](c.rest);
+    return { anim, app: 'memory', label, title: 'Memoria', lines: lines(str(i.command), '$') };
+  }
+  if (tool === 'Agent' || tool === 'Task') {
+    const who = guestOf(i.subagent_type);
+    return who && { anim: 'audit', app: 'memory', label: `${AGENTS[who]}: ${cut(str(i.description), 60)}`, title: 'Encargo', lines: lines(str(i.prompt), ' ') };
+  }
+  const file = str(i.file_path), at = rel(file).replaceAll('\\', '/').match(/^\.recall\/(nodes|archive|audits|INDEX\.md|local\/proposals\.md)/)?.[1];
+  if (!at) return;
+  const name = path.posix.basename(file.replaceAll('\\', '/')), what = at === 'audits' ? 'la auditoría' : at === 'INDEX.md' ? 'el índice de la memoria,' : at.startsWith('local') ? 'las propuestas,' : 'el recuerdo';
+  if (tool === 'Read') return { anim: 'recall', app: 'memory', label: `Leyendo ${what} ${name}`, path: file };
+  if (tool === 'Write' || tool === 'Edit') return { anim: 'remember', app: 'memory', label: `Escribiendo ${what} ${name}`, path: file, lines: lines(str(i.content ?? i.new_string), '+') };
+}
+
+/** `memory`: la carpeta tiene memoria instalada, y sus acciones se reconocen. */
+export function describe(tool: string, input: Input, id: string, cwd: string, exists: (p: string) => boolean = () => false, memory = false): Action {
+  const look = (memory ? memoryLook(tool, input ?? {}, p => shortPath(p, cwd)) : undefined) ?? (Object.hasOwn(LOOKS, tool) ? LOOKS[tool](input ?? {}, { rel: p => shortPath(p, cwd), exists }) : undefined);
   if (!look) {
     const name = tool.startsWith('mcp__') ? tool.split('__').slice(1).join(' › ') : tool;
     return { id, tool, anim: 'generic', label: `Usando ${name}`, missing: true,
@@ -99,6 +130,7 @@ export function summarize(tool: string, input: Input, content: unknown, ok: bool
     case 'Edit': return `+${count(input.new_string)} −${count(input.old_string)}`;
     case 'Write': return `${count(input.content)} líneas`;
     case 'Bash': case 'PowerShell': return cut(rows.at(-1) ?? 'Sin salida', 140);
+    case 'Agent': case 'Task': return /^Async agent launched/.test(text) ? 'Trabaja en segundo plano' : 'Terminó el encargo';
     case 'Glob': case 'Grep': return cut(rows[0] ?? 'Sin resultados', 100);
     default: return '';
   }
@@ -107,6 +139,11 @@ export function summarize(tool: string, input: Input, content: unknown, ok: bool
 /** Salida para mostrar al desplegar una acción. Lo leído o buscado ya lo resume la línea. */
 export function outputText(tool: string, content: unknown): string | undefined {
   if (['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode'].includes(tool)) return;
-  const s = resultText(content).replace(/<\/?tool_use_error>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+  let raw = resultText(content);
+  if (/^Async agent launched/.test(raw)) return;
+  // El informe de un ayudante llega sangrado y tras unos avisos internos para Claude.
+  const frame = /^\[Subagent hand-back\][^\n]*\n/m.exec(raw);
+  if (frame && (tool === 'Agent' || tool === 'Task')) raw = raw.slice(frame.index + frame[0].length).replace(/^ {2}/gm, '');
+  const s = raw.replace(/<\/?tool_use_error>/g, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
   return s ? (s.length > 4000 ? `${s.slice(0, 4000)}\n…` : s) : undefined;
 }

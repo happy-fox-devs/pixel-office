@@ -1,4 +1,5 @@
-import { describe, outputText, summarize } from './actions.ts';
+import { describe, outputText, resultText, summarize } from './actions.ts';
+import { needsApproval } from './memory.ts';
 import type { ToView } from './protocol.ts';
 
 interface Row { type: string; message?: any; parent_tool_use_id?: string | null; origin?: { kind?: string } }
@@ -14,7 +15,7 @@ export function userText(raw: string): string {
 }
 
 /** Convierte una conversación guardada en los mismos eventos que llegan en vivo. */
-export function toEvents(rows: Row[], cwd: string): ToView[] {
+export function toEvents(rows: Row[], cwd: string, memory = false): ToView[] {
   const out: ToView[] = [], tools = new Map<string, { tool: string; input: any }>();
   for (const m of rows) {
     if (m.parent_tool_use_id) continue;
@@ -22,7 +23,7 @@ export function toEvents(rows: Row[], cwd: string): ToView[] {
     if (m.type === 'assistant') {
       for (const b of blocks) {
         if (b.type === 'text' && b.text?.trim()) out.push({ t: 'text', text: b.text });
-        else if (b.type === 'tool_use') { tools.set(b.id, { tool: b.name, input: b.input ?? {} }); out.push({ t: 'action', action: describe(b.name, b.input ?? {}, b.id, cwd) }); }
+        else if (b.type === 'tool_use') { tools.set(b.id, { tool: b.name, input: b.input ?? {} }); out.push({ t: 'action', action: describe(b.name, b.input ?? {}, b.id, cwd, undefined, memory) }); }
       }
     } else if (m.type === 'user') {
       const said: string[] = []; let images = 0;
@@ -33,8 +34,8 @@ export function toEvents(rows: Row[], cwd: string): ToView[] {
           const t = tools.get(b.tool_use_id);
           if (!t) continue;
           tools.delete(b.tool_use_id);
-          const ok = !b.is_error;
-          out.push({ t: 'end', id: b.tool_use_id, ok, summary: summarize(t.tool, t.input, b.content, ok), output: outputText(t.tool, b.content) });
+          const wait = needsApproval(t.tool, t.input, resultText(b.content)), ok = !b.is_error || wait;
+          out.push({ t: 'end', id: b.tool_use_id, ok, summary: wait ? 'Falta tu aprobación' : summarize(t.tool, t.input, b.content, ok), output: outputText(t.tool, b.content) });
         }
       }
       const raw = said.join('\n').trim();

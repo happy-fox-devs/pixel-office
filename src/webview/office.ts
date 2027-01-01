@@ -1,4 +1,4 @@
-import type { Anim, Look, ScreenApp } from '../protocol.ts';
+import type { Anim, Look, MemoryState, ScreenApp } from '../protocol.ts';
 import { DEFAULT_LOOK } from '../look.ts';
 import type { Shot } from './director.ts';
 
@@ -58,6 +58,8 @@ const ICONS: Record<string, string[]> = {
   code: ['..#.#..', '.#...#.', '#.....#', '.#...#.', '..#.#..'],
   note: ['..###', '..#.#', '..#..', '###..', '###..'],
   pad: ['.#####.', '#.###.#', '#######', '##...##'],
+  seal: ['....#', '...##', '#.##.', '###..', '.#...'],
+  node: ['##...##', '##...##', '..#.#..', '...#...', '..###..', '..###..'],
   globe: ['.###.', '#.#.#', '#####', '#.#.#', '.###.'],
 };
 function icon(g: G, name: string, x: number, y: number, c: string) { ICONS[name].forEach((r, j) => [...r].forEach((p, i) => p === '#' && rect(g, x + i, y + j, 1, 1, c))); }
@@ -103,7 +105,8 @@ function tv(g: G, five: number | undefined, week: number | undefined, t: number)
     face(g, 'R', 0, 65, y, Math.max(v > 0 ? 1 : 0, Math.round(v * 0.18)), 5, heat(v)); word(`${Math.round(v)}%`, 85, y, heat(v));
   });
 }
-function room(g: G, sun: number) {
+function room(g: G, sun: number, tint = C.trimR) {
+  const dark = tint === C.trimR ? C.trimL : shade(tint, -0.2);
   rect(g, 0, 0, W, H, C.night);
   poly(g, [iso(0, ROOM, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(0, ROOM, -6)], C.edge);
   poly(g, [iso(ROOM, 0, 0), iso(ROOM, ROOM, 0), iso(ROOM, ROOM, -6), iso(ROOM, 0, -6)], '#5f3f29');
@@ -115,7 +118,7 @@ function room(g: G, sun: number) {
   }
   // Paredes con zócalo
   face(g, 'L', 0, 0, 0, ROOM, WALL, C.wallL); face(g, 'R', 0, 0, 0, ROOM, WALL, C.wallR);
-  face(g, 'L', 0, 0, 0, ROOM, 15, C.trimL); face(g, 'R', 0, 0, 0, ROOM, 15, C.trimR);
+  face(g, 'L', 0, 0, 0, ROOM, 15, dark); face(g, 'R', 0, 0, 0, ROOM, 15, tint);
   face(g, 'L', 0, 0, 15, ROOM, 2, C.woodD); face(g, 'R', 0, 0, 15, ROOM, 2, C.wood);
   poly(g, [iso(-3, -3, WALL), iso(ROOM, -3, WALL), iso(ROOM, 0, WALL), iso(0, 0, WALL), iso(0, ROOM, WALL), iso(-3, ROOM, WALL)], C.edge);
   // Ventana
@@ -127,8 +130,8 @@ function room(g: G, sun: number) {
   poly(g, [iso(3, 41), iso(15, 41), iso(15, 59), iso(3, 59)], '#8a5cc0'); poly(g, [iso(5, 43), iso(13, 43), iso(13, 57), iso(5, 57)], '#a983d6');
   door(g, false);
   // Alfombra
-  poly(g, [iso(44, 52), iso(104, 52), iso(104, 104), iso(44, 104)], '#3c7872'); poly(g, [iso(47, 55), iso(101, 55), iso(101, 101), iso(47, 101)], '#f0dfc0');
-  poly(g, [iso(49, 57), iso(99, 57), iso(99, 99), iso(49, 99)], '#4b8f88'); poly(g, [iso(62, 68), iso(86, 68), iso(86, 88), iso(62, 88)], '#5fa69e');
+  poly(g, [iso(44, 52), iso(104, 52), iso(104, 104), iso(44, 104)], dark); poly(g, [iso(47, 55), iso(101, 55), iso(101, 101), iso(47, 101)], '#f0dfc0');
+  poly(g, [iso(49, 57), iso(99, 57), iso(99, 99), iso(49, 99)], tint); poly(g, [iso(62, 68), iso(86, 68), iso(86, 88), iso(62, 88)], shade(tint, 0.14));
   // Escritorio
   poly(g, [iso(52, 6), iso(106, 6), iso(106, 32), iso(52, 32)], C.floorLine);
   box(g, 52, 6, 0, 3, 24, 15, C.wood, C.wood, C.woodD); box(g, 88, 6, 0, 16, 24, 15, C.wood, C.wood, C.woodD);
@@ -181,6 +184,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
       const ship = 12 + wave(t, 1900, 9); s(ship, 1, 4, 2, C.green); s(ship + 1.5, 3, 1, 1, C.green); s(ship + 1.5, 4 + ((t / 35) % 11), 1, 2, C.yellow);
       for (let i = 0; i < 4; i++) s(3 + i * 6 + wave(t, 2600, 2), 13 - (beat % 8) * 0.3, 3, 2, i % 2 ? C.red : C.hoodieL); break;
     }
+    case 'memory': s(0, 0, 28, 18, '#141a2e'); for (const [a, z, c] of NODES.slice(0, 6)) { const x = 12 + a * 0.75, y = (z - 8) * 0.55; s(Math.min(x, 13), y + 0.5, Math.abs(x - 13), 1, '#54618c'); s(x, y, 2, 2, KIND[c]); } s(4 + (beat % 20), 1, 3, 1, C.green); break;
     case 'board': case 'files': case 'phone': case 'book': case 'gear': s(0, 0, 28, 18, '#3a4066'); s(11 + (beat % 3), 7, 4, 4, C.metalL); break;
     default: s(0, 0, 28, 18, '#3c7872'); s(3, 11, 4, 4, C.yellow); s(3, 5, 4, 4, C.paper); s(0, 0, 28, 2, C.dark);
   }
@@ -190,7 +194,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
 interface Pose {
   /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
   near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
-  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'cloth' | 'orb';
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
@@ -219,6 +223,9 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
     if (p.hold === 'pizza') { for (let i = 0; i < 4; i++) R(hx - 1 + i, yy - 5 + i, 7 - i * 2, 1, i ? C.yellow : '#b9743a'); R(hx + 1, yy - 4, 1, 1, C.red); R(hx + 3, yy - 3, 1, 1, C.red); }
     if (p.hold === 'can') { R(hx, yy - 3, 8, 7, C.metalD); R(hx + 1, yy - 3, 6, 6, C.green); R(hx + 8, yy - 1, 3, 1, C.metalD); R(hx + 10, yy - 2, 2, 1, C.metalD); R(hx + 2, yy - 5, 4, 1, C.metalD); }
     if (p.hold === 'guitar') { R(-7, -17 + y, 11, 9, C.woodD); R(-6, -16 + y, 9, 7, '#d98b4a'); R(-3, -14 + y, 3, 3, C.ink); for (let i = 0; i < 11; i++) R(3 + i, -14 - Math.floor(i * 0.6) + y, 2, 2, C.woodD); R(13, -22 + y, 4, 3, C.ink); }
+    if (p.hold === 'folder') { R(hx - 3, yy - 8, 11, 10, C.ink); R(hx - 2, yy - 7, 9, 8, '#d9a93a'); R(hx - 1, yy - 8, 7, 2, C.paper); R(hx - 2, yy - 5, 9, 6, C.yellow); R(hx + 1, yy - 3, 3, 2, C.hoodieD); }
+    if (p.hold === 'cloth') { R(hx - 1, yy - 3, 7, 4, C.paper); R(hx + 1, yy + 1, 5, 2, '#d8cfba'); }
+    if (p.hold === 'orb') { R(hx - 1, yy - 6, 6, 6, C.ink); R(hx, yy - 5, 4, 4, '#5fe0d0'); R(hx, yy - 5, 2, 2, C.paper); }
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
     if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
   };
@@ -281,8 +288,8 @@ function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolea
 }
 
 // ───────── Animaciones ─────────
-type Spot = 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug' | 'window' | 'plant';
-const SPOTS: Record<Spot, { x: number; y: number }> = { desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 }, window: { x: 40, y: 20 }, plant: { x: 36, y: 108 } };
+type Spot = 'memory' | 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug' | 'window' | 'plant';
+const SPOTS: Record<Spot, { x: number; y: number }> = { memory: { x: 94, y: 97 }, desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 }, window: { x: 40, y: 20 }, plant: { x: 36, y: 108 } };
 const DOOR = { x: 5, y: 50 };
 interface Act {
   at: Spot; back?: boolean; flip?: boolean; app?: ScreenApp;
@@ -346,6 +353,27 @@ export const ACTS: Record<Anim, Act> = {
     at: 'desk', back: true, app: 'mail', pose: t => (t < 800 ? typing(t, 120) : { near: [13, -26], far: [-8, -13] }),
     fx: (g, t) => { if (t < 800) return; const k = Math.min(1, (t - 800) / 800), [ax, ay] = iso(80, 12, 46), [bx, by] = iso(30, 0, 42); if (k < 1) envelope(g, ax + (bx - ax) * k, ay + (by - ay) * k - Math.sin(k * Math.PI) * 18); },
   },
+  // ── Memoria del proyecto ──
+  recall: {
+    at: 'memory', app: 'memory', pose: t => (t % 2200 < 1000 ? { near: [13, -24 + wave(t, 500, 1.5)], far: [-7, -12], eyes: 'up' } : { near: [9, -19], far: [3, -17], hold: 'paper', eyes: blink(t), mouth: 'smile' }),
+    fx: (g, t, x, y) => bubble(g, x - 2, y, 'lens'),
+  },
+  remember: {
+    at: 'memory', app: 'memory', pose: t => (t < 900 ? { near: [9, -19], far: [5, -17], hold: 'orb', mouth: 'smile' } : { near: [13, -26], far: [-7, -12], eyes: t > 1500 ? 'happy' : 'up', mouth: 'smile' }),
+    fx: (g, t, x, y) => { bubble(g, x - 2, y, 'node', '#2f8f88'); const k = Math.min(1, (t - 900) / 600); if (k < 0 || k >= 1) return; const [tx, ty] = iso(114, 88, 31), ax = x + 14, ay = y + 14; orb(g, ax + (tx - ax) * k, ay + (ty - ay) * k - Math.sin(k * Math.PI) * 10, '#5fe0d0', 2); },
+  },
+  tidy: {
+    at: 'memory', app: 'memory', pose: t => ({ near: [13 + wave(t, 420, 2), -22 + wave(t, 840, 3)], far: [-7, -12], hold: 'cloth', eyes: blink(t), mouth: 'smile' }),
+    fx: (g, t, x, y) => { const [cx, cy] = iso(114, 88, 30); for (let i = 0; i < 3; i++) { const k = Math.floor(t / 260 + i * 2) % 6; if (k > 2) continue; const sx = cx - 12 + ((i * 11 + Math.floor(t / 1560 + i / 3) * 7) % 24), sy = cy - 12 + i * 9; rect(g, sx - k, sy, k * 2 + 1, 1, C.paper); rect(g, sx, sy - k, 1, k * 2 + 1, C.paper); } },
+  },
+  pile: {
+    at: 'memory', app: 'memory', pose: t => ({ near: [t % 1800 < 900 ? 6 : 14, t % 1800 < 900 ? -25 : -17], far: [-7, -12], eyes: blink(t), mouth: t % 1800 < 900 ? 'flat' : 'open' }),
+    fx: (g, t, x, y) => bubble(g, x - 2, y, t % 1800 < 900 ? Math.floor(t / 320) % 3 : 'bang', C.red),
+  },
+  audit: {
+    at: 'rug', flip: true, app: 'memory', pose: t => (t < 1700 ? { near: [t < 500 ? 8 : 14, -20], far: [5, -18], hold: 'folder', eyes: blink(t), mouth: Math.floor(t / 190) % 2 ? 'open' : 'smile' } : { near: [9, -12], far: [-7, -12], bob: wave(t, 2600) > 0 ? 0 : 1, eyes: blink(t), mouth: 'smile' }),
+    fx: (g, t, x, y) => { if (t < 1700) bubble(g, x + 6, y, 'seal', '#2f8f5b'); else if (t > 3200) bubble(g, x + 6, y, Math.floor(t / 320) % 3); },
+  },
   // ── Descansos ──
   smoke: {
     at: 'window', pose: t => (t % 3600 < 1300 ? { near: [5, -23], far: [-7, -12], hold: 'cig', eyes: 'closed' } : { near: [10, -15], far: [-7, -12], hold: 'cig', eyes: blink(t), mouth: t % 3600 < 2100 ? 'open' : 'flat' }),
@@ -383,6 +411,40 @@ export const ACTS: Record<Anim, Act> = {
   generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
 };
 
+// ───────── Memoria del proyecto ─────────
+const KIND: Record<string, string> = { convention: C.blue, decision: '#b58cf0', gotcha: C.red, pattern: C.green, preference: C.hoodieL, reference: '#9fb0d8', feedback: C.yellow, state: C.paper };
+/** Dónde flota cada recuerdo sobre su mueble: desplazamiento, altura y color de muestra. */
+const NODES: [number, number, string][] = [[-12, 10, 'convention'], [11, 8, 'gotcha'], [-6, 21, 'pattern'], [9, 20, 'decision'], [-14, 17, 'feedback'], [2, 25, 'reference'], [15, 14, 'preference'], [-10, 25, 'state'], [3, 6, 'convention']];
+function orb(g: G, x: number, y: number, c: string, r = 1) { x = Math.round(x); y = Math.round(y); rect(g, x - r - 1, y - r, r * 2 + 3, r * 2 + 1, C.ink); rect(g, x - r, y - r - 1, r * 2 + 1, r * 2 + 3, C.ink); rect(g, x - r, y - r, r * 2 + 1, r * 2 + 1, c); rect(g, x - r, y - r, 1, 1, '#fff'); }
+function cabinet(g: G) {
+  poly(g, [iso(105, 79), iso(122, 79), iso(122, 98), iso(105, 98)], 'rgba(50,25,20,.28)');
+  box(g, 106, 80, 0, 15, 15, 12, '#39476b', '#2f3a5c', '#252e4b'); box(g, 105, 79, 12, 17, 17, 2, '#5d6f9e', '#46557f', '#384568');
+  for (const a of [108, 115]) { face(g, 'R', 95, a, 2, 5, 8, '#46557f'); face(g, 'R', 95, a + 1, 7, 3, 1, C.yellow); }
+}
+/** Los recuerdos, unidos entre sí. `lit`: 0 en reposo, 1 recién consultados. */
+function nodes(g: G, m: MemoryState, t: number, lit: number) {
+  const [cx, cy] = iso(113.5, 87.5, 14), on = m.hooks, list = NODES.slice(0, Math.min(9, m.count)), at = list.map(([a, z], i): Pt => [cx + a + (on ? wave(t + i * 700, 5200, 1) : 0), cy - z + (on ? wave(t + i * 900, 3600, 1.2) : 0)]);
+  const glow = on ? 0.13 + lit * 0.22 : 0.05; poly(g, [[cx - 5, cy], [cx + 6, cy], [cx + 17, cy - 28], [cx - 16, cy - 28]], `rgba(95,224,208,${glow})`);
+  rect(g, cx - 5, cy - 1, 11, 2, on ? '#5fe0d0' : C.metalD);
+  const line = ([ax, ay]: Pt, [bx, by]: Pt) => { const n = Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay))); for (let i = 0; i <= n; i++) rect(g, ax + ((bx - ax) * i) / (n || 1), ay + ((by - ay) * i) / (n || 1), 1, 1, on ? '#4b9fb0' : '#8a8fa8'); };
+  const core: Pt = [cx, cy - 15]; for (const p of at) line(core, p);
+  orb(g, core[0], core[1], on ? (lit ? '#d9fff9' : '#5fe0d0') : C.metal, 2);
+  const hot = Math.floor(t / 160) % Math.max(1, list.length);
+  at.forEach(([x, y], i) => { const c = KIND[m.types[i]] ?? KIND.convention; orb(g, x, y, !on ? C.metal : lit && i === hot ? '#fff' : c, lit && i === hot ? 2 : 1); });
+}
+/** Hojas de lo editado que aún nadie ha auditado. */
+function paperwork(g: G, n: number, t: number) {
+  if (!n) return;
+  const h = Math.min(8, n); poly(g, [iso(109, 60), iso(122, 60), iso(122, 72), iso(109, 72)], 'rgba(50,25,20,.28)');
+  box(g, 110, 61, 0, 11, 10, 2, C.woodL, C.wood, C.woodD);
+  for (let i = 0; i < h; i++) box(g, 111 + (i % 2), 62 + ((i * 3) % 2), 2 + i * 2, 8, 7, 2, C.paper, i % 2 ? '#d8cfba' : '#eadfc8', '#c2b8a1');
+  if (n >= 3) { const [x, y] = iso(116, 66, h * 2 + 4); rect(g, x - 2, y - 4, 5, 5, C.red); rect(g, x, y - 3, 1, 2, '#fff'); rect(g, x, y, 1, 1, '#fff'); if (Math.floor(t / 600) % 4 === 0) rect(g, x - 2, y - 6, 5, 1, C.red); }
+}
+/** Alguien de otra oficina que pasa un momento por esta. */
+export interface Visitor { look: Look; /** Trae una carpeta; si no, viene a recogerla. */ brings: boolean }
+const SEATS = [{ x: 66, y: 112 }, { x: 92, y: 114 }, { x: 44, y: 92 }];
+interface Guest extends Visitor { id: string; seat: number; pos: { x: number; y: number }; since: number; walking: boolean; out: boolean; dir: Pt }
+
 /** Móvil en su soporte, con la terminal a distancia. (x, y) es el suelo. */
 function stand(g: G, x: number, y: number, t: number) {
   x = Math.round(x); y = Math.round(y);
@@ -399,6 +461,8 @@ function alert(g: G, x: number, y: number, ok: boolean, t: number) {
   else for (let i = 0; i < 7; i++) { rect(g, x - 3 + i, y - 16 + i, 2, 2, C.paper); rect(g, x + 3 - i, y - 16 + i, 2, 2, C.paper); }
   if (t < 700) for (const d of [-11, 11]) rect(g, x + d, y - 16, 1, 8, C.yellow);
 }
+
+const SAMPLE: MemoryState = { count: 9, types: NODES.map(n => n[2]), pending: 0, hooks: true };
 
 // ───────── Motor ─────────
 export class Office {
@@ -420,10 +484,17 @@ export class Office {
   away = false;
   /** Móvil que vigila una acción larga: en marcha, o avisando de que acabó bien o mal. */
   phone?: 'run' | 'ok' | 'bad';
+  /** Memoria del proyecto, si está instalada. */
+  memory?: MemoryState;
+  visitors: ReadonlyMap<string, Visitor> = new Map();
+  private guests: Guest[] = [];
+  /** Momento en que se usó la memoria por última vez. */
+  private lit = -1e9;
   private walking = false;
   private rang = 0;
   private still: boolean;
   private who = '';
+  private tint?: string;
   private look: Look = DEFAULT_LOOK;
   private shift?: { who: string; look: Look; gone?: number };
 
@@ -440,6 +511,27 @@ export class Office {
     else if (this.shift?.gone) { this.shift.who = who; this.shift.look = look; }
     else this.shift = { who, look };
   }
+  /** La memoria se ilumina un momento: alguien la acaba de usar. */
+  glow() { this.lit = performance.now(); }
+  private welcome(now: number, dt: number) {
+    for (const [id, v] of this.visitors) {
+      if (this.guests.some(v => v.id === id)) continue;
+      const seat = SEATS.findIndex((_, i) => !this.guests.some(v => v.seat === i));
+      if (seat >= 0) this.guests.push({ ...v, id, seat, pos: { ...(this.still ? SEATS[seat] : DOOR) }, since: now, walking: false, out: false, dir: [1, 1] });
+    }
+    for (const v of this.guests) {
+      v.out = !this.visitors.has(v.id);
+      const to = v.out ? DOOR : SEATS[v.seat], dx = to.x - v.pos.x, dy = to.y - v.pos.y, far = Math.hypot(dx, dy), step = this.still ? far : dt * 0.11;
+      v.walking = far > step && far > 0.5;
+      if (v.walking) { v.pos.x += (dx / far) * step; v.pos.y += (dy / far) * step; v.dir = [dx, dy]; v.since = now; } else v.pos = { ...to };
+    }
+    this.guests = this.guests.filter(v => !v.out || v.walking);
+  }
+  /** La oficina pasa a ser la de otra persona, sin relevo. */
+  seat(who: string, look: Look, tint: string) {
+    if (who === this.who) return;
+    this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.entered = -1e9;
+  }
   get changing() { return !!this.shift; }
 
   draw(shot: Shot, now: number) {
@@ -452,7 +544,7 @@ export class Office {
     // Sin límites de plan que mostrar, el día sigue la hora local.
     const sun = this.sky.night ? 1 : this.sky.five !== undefined ? Math.min(0.99, this.sky.five / 100) : h >= 6 && h < 21 ? Math.min(0.99, (h - 6) / 15) : 1;
     const sunKey = Math.floor(sun * 40);
-    if (sunKey !== this.sunKey) { room(this.back.getContext('2d')!, sun); this.sunKey = sunKey; }
+    if (sunKey !== this.sunKey) { room(this.back.getContext('2d')!, sun, this.tint); this.sunKey = sunKey; }
     if (this.absent && this.shift) { this.who = this.shift.who; this.look = this.shift.look; this.shift = undefined; }
     if (this.absent && !this.away) { this.absent = false; this.pos = { ...DOOR }; this.entered = now; this.arrived = now; }
     if (this.away && !this.absent && !this.shift) { if (this.still) this.absent = true; else this.shift = { who: this.who, look: this.look }; }
@@ -472,7 +564,15 @@ export class Office {
     const g = this.buf.getContext('2d')!, a = this.act, t = this.still ? 1000 : now - this.arrived;
     g.drawImage(this.back, 0, 0);
     if (this.absent) face(g, 'R', 12, 66, 24, 28, 18, '#10121f'); else monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
-    if (!this.absent && (leaving || now - this.entered < 500)) door(g, true);
+    this.welcome(now, dt);
+    const nearDoor = this.guests.some(v => v.walking && Math.hypot(v.pos.x - DOOR.x, v.pos.y - DOOR.y) < 22);
+    if (!this.absent && (leaving || now - this.entered < 500 || nearDoor)) door(g, true);
+    // «Ver todas las animaciones» enseña la memoria aunque no esté instalada.
+    const mem = this.memory ?? (a.at === 'memory' ? SAMPLE : undefined), lit = a.at === 'memory' && !this.walking && !leaving ? 1 : Math.max(0, 1 - (now - this.lit) / 1600);
+    const extras = [
+      ...(mem ? [{ d: 182, draw: () => paperwork(g, this.anim === 'pile' ? Math.max(3, mem.pending) : mem.pending, now) }, { d: 202, draw: () => { cabinet(g); nodes(g, mem, this.still ? 1000 : now, lit); } }] : []),
+      ...this.guests.map(v => ({ d: v.pos.x + v.pos.y, draw: () => this.guest(g, v, now) })),
+    ].sort((p, q) => p.d - q.d), mine = this.pos.x + this.pos.y;
     if (!this.walking && !leaving && !rung) a.under?.(g, t);
     const seated = Math.hypot(this.pos.x - SPOTS.desk.x, this.pos.y - SPOTS.desk.y) < 1;
     const sit = (rung ? seated : a.at === 'desk') && !this.walking && !leaving, desk = SPOTS.desk;
@@ -482,6 +582,7 @@ export class Office {
     if (!sit && !behind) seat();
     if (sit) { chair(g, desk.x, desk.y, 'base', true); if (!a.back || rung) chair(g, desk.x, desk.y, 'back', false); }
     else if (!empty) { rect(g, fx - 7, fy - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, fx - 5, fy - 3, 10, 5, 'rgba(50,25,20,.28)'); }
+    for (const e of extras) if (e.d <= mine) e.draw();
     const ring = now - this.rang;
     const pose: Pose = rung ? { near: [7, -19], far: [-7, -12], hold: 'mobile', eyes: ring < 600 ? 'open' : this.phone === 'ok' ? 'happy' : 'sad', mouth: ring < 600 ? 'open' : this.phone === 'ok' ? 'smile' : 'sad', lift: ring < 220 ? 3 : 0 } : a.pose(t);
     if (empty) { /* entre un turno y otro */ }
@@ -489,18 +590,27 @@ export class Office {
     else person(g, fx, fy, { back: !!a.back && !rung, flip: !!a.flip && !rung, sit }, pose, this.look);
     if (sit && a.back && !rung) chair(g, desk.x, desk.y, 'back', true);
     if (!sit && behind) seat();
+    for (const e of extras) if (e.d > mine) e.draw();
     if (!this.walking && !leaving) { if (rung) alert(g, fx, fy - 42, this.phone === 'ok', ring); else a.fx?.(g, t, fx, fy - 40 - (pose.lift ?? 0)); }
     // Luz ambiente; lo que brilla se vuelve a dibujar encima
     const dark = sun >= 1 ? (this.absent ? 0.58 : 0.3) : 0;
     if (dark || sun > 0.6) { g.fillStyle = dark ? `rgba(18,16,58,${dark})` : `rgba(255,120,40,${((sun - 0.6) * 0.32).toFixed(3)})`; g.fillRect(0, 0, W, H); }
     if (dark) {
-      windowView(g, sun);
+      windowView(g, sun); if (mem?.hooks && !this.absent) nodes(g, mem, this.still ? 1000 : now, lit);
       if (this.absent) { const [zx, zy] = iso(84, 30, 34); for (let i = 0; i < 2; i++) { const y = (now / 90 + i * 9) % 18; rect(g, zx + i * 5 + wave(now + i * 500, 1400, 2), zy - y - 8, 1, 1, '#8f95c8'); } }
     }
     // La pantalla del móvil también brilla de noche. Se coloca donde no tape la actividad.
     if (this.phone === 'run' && !this.walking && !leaving) { const right = a.at === 'plant'; stand(g, fx + (right ? 22 : -23), fy + (sit ? 5 : 3), now); }
     tv(g, this.sky.five, this.sky.week, now);
     this.present();
+  }
+
+  private guest(g: G, v: Guest, now: number) {
+    const [x, y] = iso(v.pos.x, v.pos.y), t = this.still ? 1000 : now - v.since, full = v.brings !== v.out, [dx, dy] = v.dir;
+    rect(g, x - 7, y - 2, 14, 3, 'rgba(50,25,20,.28)'); rect(g, x - 5, y - 3, 10, 5, 'rgba(50,25,20,.28)');
+    if (v.walking) return person(g, x, y, { back: dx + dy < 0, flip: dx - dy < 0, sit: false, walk: now }, { near: [7, -16], far: [-7 - wave(now, 440, 3), -12], hold: full ? 'folder' : undefined }, v.look);
+    person(g, x, y, { back: false, flip: false, sit: false }, { near: [12, -19], far: [4, -17], hold: v.brings || t > 700 ? 'folder' : undefined, eyes: blink(t), mouth: 'smile' }, v.look);
+    bubble(g, x - 2, y - 41, 'seal', '#2f8f5b');
   }
 
   /** Amplía a un múltiplo entero de píxeles reales y deja que el CSS ajuste el resto. */

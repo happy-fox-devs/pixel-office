@@ -23,6 +23,7 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Modos:** Manual, Aceptar ediciones, Plan y Auto; `Mayús+Tab` los cambia. Tus reglas de Claude Code también se aplican.
 - **Skills, plugins, MCP, hooks y CLAUDE.md:** los de tu Claude Code, sin configurar nada. `/plugin`, `/permissions`, `/hooks` y `/agents` se abren en la terminal. Un personaje con otra cuenta comparte skills, agentes, comandos y CLAUDE.md, pero no plugins, MCP personales ni ajustes.
 - **Descansos:** sin trabajo, el personaje alterna 12 actividades. Si una acción pasa de 10 segundos también descansa, con el móvil a la vista, y vuelve cuando le avisa de que terminó. Con «reducir movimiento» activado se queda sentado.
+- **Ayudantes:** cada agente al que Claude encarga trabajo tiene su personaje y su oficina. «Ver su oficina», en la acción que lo llamó, abre su ventana con su conversación, tiempo, tokens y «Detener ayudante». «2 ayudantes», junto al modelo, abre el mapa con todos. También funciona en chats anteriores mientras Claude Code conserve su conversación.
 - **Otra cuenta:** al pasar un chat a otra cuenta, pregunta antes de enviar su historial.
 - **Comandos:** «Pixel Office: Ver todas las animaciones», «Chat nuevo», «Detener».
 - **Ajustes:** `pixelOffice.claudePath`, `pixelOffice.sound`, `pixelOffice.side`, `pixelOffice.editorButton`.
@@ -32,6 +33,14 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Televisor y medidor:** 5 horas (5H) y semana (7D). Pulsa el medidor para ver cada cuenta y sus horas de renovación; también sale en la barra de estado.
 - Un chat cortado por el límite no se reanuda solo: aparece «Continuar». Con uso extra activo, la persona se queda trabajando de noche.
 - Se consulta al abrir, después de cada respuesta y cada 5 minutos con el panel visible; no gasta uso. Con clave de API no hay límites de plan y el día sigue tu hora local.
+
+## Memoria del proyecto (agent-recall)
+Si la carpeta tiene [agent-recall](https://github.com/happy-fox-devs/agent-recall), aparece su mueble con un nodo por recuerdo (hasta nueve). Se detecta al instalarla o quitarla, sin reiniciar. Sin ella, nada cambia.
+- **Consulta automática:** cuando un mensaje coincide con algún recuerdo, el personaje va a la memoria y el chat muestra cuáles usó. Si no coincide nada, no hace nada.
+- **Guardar, ordenar y retirar recuerdos:** animación propia para `write`, `verify`, `gc`, `supersede` y los demás comandos. «Falta tu aprobación» no cuenta como fallo.
+- **Cambios sin auditar:** se apilan hojas junto al mueble. Cuando la memoria lo recuerda, «Enviar a auditar» ejecuta `/audit`; nunca se lanza solo.
+- **Auditor, archivista y trabajadores de `/autopilot`:** vienen a recoger el encargo, trabajan en su oficina y vuelven con el informe.
+- **Nodos grises:** la memoria existe, pero sus hooks no están instalados para Claude Code. Instálala con `--agent claude` o `--agent all`; con solo `--agent antigravity`, Claude no la consulta.
 
 ## Cuentas
 Cada cuenta adicional vive en su propia carpeta (`CLAUDE_CONFIG_DIR`). Comparte con la principal el historial, la memoria de los proyectos,

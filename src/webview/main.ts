@@ -1,11 +1,12 @@
 import MarkdownIt from 'markdown-it';
-import type { Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
-import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
+import type { Helper, HelperLog, MemoryState, Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
+import { helperCast, EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
 import type { Cache } from '../cache.ts';
+import { plural } from '../words.ts';
 import { Breaks, PATIENCE, Remote } from './breaks.ts';
 import { Director, type Shot } from './director.ts';
-import { ACTS, Office, portrait } from './office.ts';
+import { type Visitor, ACTS, Office, portrait } from './office.ts';
 
 declare function acquireVsCodeApi(): { postMessage(m: ToHost): void; getState(): any; setState(s: any): void };
 const api = acquireVsCodeApi();
@@ -14,16 +15,17 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
 const button = (text: string, cls: string, run: () => void) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = run; return b; };
 // html:false escapa cualquier etiqueta que venga en la respuesta; las imágenes externas no se cargan.
-const md = new MarkdownIt({ html: false, linkify: true }).disable('image');
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true }).disable('image');
 
 // ───────── Escena ─────────
 const office = new Office($<HTMLCanvasElement>('office'), matchMedia('(prefers-reduced-motion: reduce)').matches);
 const CAPTION: Record<Anim, string> = {
   idle: '', mail: '¡Correo nuevo!', readmail: 'Leyendo tu correo', think: 'Pensando', search: 'Revisando el archivo', edit: 'Editando', create: 'Creando un archivo', terminal: 'En la terminal',
   web: 'Navegando', plan: 'Organizando tareas', phone: 'Hablando con un ayudante', book: 'Consultando el manual', coffee: 'Pausa para café', ask: 'Necesito tu respuesta', success: '¡Listo!', fail: 'Algo falló', send: 'Enviándote la respuesta', generic: 'Trabajando',
+  recall: 'Consultando la memoria', remember: 'Guardando un recuerdo', tidy: 'Ordenando la memoria', pile: 'Hay cambios sin auditar', audit: 'Enviando a auditar',
   smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana',
 };
-const breaks = new Breaks(), remote = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const breaks = new Breaks(), remote = new Remote(), remoteIn = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let demo: { list: Anim[]; since: number } | undefined;
 let shown: Shot | undefined, lastFrame = 0;
 
@@ -35,11 +37,11 @@ function frame(now: number) {
   if (now - lastFrame < 62) return; // ~15 fps: aire retro y poca CPU
   lastFrame = now;
   // Los demás chats también avanzan, para estar al día cuando vuelvas a ellos.
-  for (const c of chats.values()) if (c !== here) c.director.tick(now);
+  for (const c of chats.values()) { if (c !== here) c.director.tick(now); for (const h of c.helpers.values()) if (h !== inside) h.chat.director.tick(now); }
+  peek(now);
   // Una acción larga: descansa con el móvil a la vista hasta que le avisa.
   const c0 = here, working = c0?.busy && !c0.asks.size && !editing && !demo && !office.changing && !calm;
-  const running = !!c0 && [...c0.rows.values()].some(li => !li.classList.contains('helper'));
-  const call = working ? remote.step(now, { running, stalled: !c0.director.pending && c0.director.age(now) > PATIENCE }) : void remote.stop();
+  const call = working ? remote.step(now, { running: c0.rows.size > 0, stalled: !c0.director.pending && c0.director.age(now) > PATIENCE }) : void remote.stop();
   // Mientras mira el aviso, lo siguiente espera.
   let shot: Shot = (call?.phone === 'done' ? undefined : here?.director.tick(now)) ?? IDLE;
   if (call) shot = call.shot;
@@ -55,10 +57,19 @@ function frame(now: number) {
   const free = shot.anim === 'idle' && here && !here.busy && !here.asks.size && !here.director.pending && !editing && !demo && !rest && !office.changing && !calm;
   if (free) shot = breaks.next(now) ?? shot; else breaks.stop();
   shown = shot;
+  office.visitors = !editing && !demo && !rest && here ? callers(here, now) : NOBODY;
   office.away = !!rest && !editing && !demo;
   const caption = rest && !demo && !editing ? `En casa${rest.until ? ` hasta ${when(rest.until, Date.now())}` : ""}` : office.changing ? 'Cambio de turno' : call?.phone === 'done' ? (c0!.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim];
   if ($('caption').textContent !== caption) $('caption').textContent = caption;
   office.draw(shot, now);
+}
+const NOBODY = new Map<string, Visitor>(), VISIT = 3600;
+/** Los agentes de la memoria pasan a recoger su encargo y vuelven a entregar el informe. */
+function callers(c: Chat, now: number) {
+  let out: Map<string, Visitor> | undefined;
+  for (const h of c.helpers.values()) for (const [at, brings] of [[h.came, false], [h.back, true]] as const)
+    if (h.row.kind && at && now - at < VISIT) (out ??= new Map()).set(`${h.row.id}${brings}`, { look: h.look, brings });
+  return out ?? NOBODY;
 }
 const IDLE: Shot = { anim: 'idle' };
 /** Está en casa si se agotó el plan, no hay uso extra y no queda nada en marcha. */
@@ -80,6 +91,10 @@ function chime(...notes: number[]) {
 // ───────── Chats ─────────
 const main = $('log');
 const post = (m: ToHost) => api.postMessage(m);
+/** Dónde se está viendo una conversación, si se ve. */
+const pane = (c: Chat) => (c === here ? main : inside?.chat === c ? log : undefined);
+const stuck = (c: Chat) => { const p = pane(c); return !!p && p.scrollHeight - p.scrollTop - p.clientHeight < 60; };
+const bottom = (c: Chat) => { const p = pane(c); if (p === main) toEnd(); else if (p) p.scrollTop = p.scrollHeight; };
 const atEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight < 60;
 const toEnd = () => { main.scrollTop = main.scrollHeight; $('down').hidden = true; };
 main.addEventListener('scroll', () => { $('down').hidden = atEnd(); });
@@ -99,25 +114,29 @@ class Chat {
   talk = el('div', 'talk'); askBox = el('div');
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
   busy = false; unread = false; /** Cómo acabó la última acción. */ failed = false; draft = ''; mode: Mode = 'default'; top?: number;
+  helpers = new Map<string, Room>(); private helper: boolean;
   setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
   private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
   private live?: { box: HTMLElement; text: string; timer?: number };
-  constructor(row: ChatRow) { this.row = row; this.wait.append(el('i'), this.waitText); this.wait.setAttribute('role', 'status'); this.clear(); }
+  /** `helper`: es la conversación de un ayudante, no un chat. */
+  constructor(row: ChatRow, helper = false) { this.row = row; this.helper = helper; this.wait.append(el('i'), this.waitText); this.wait.setAttribute('role', 'status'); this.clear(); }
 
   clear() {
     this.rows.clear(); this.live = undefined;
+    if (this.helper) { this.talk.replaceChildren(); return; }
+    this.helpers.clear();
     const w = workerOf(this), hi = el('div', 'hello');
     if (w) hi.append(face(w.look), el('b', '', `${w.name} espera tu correo`)); hi.append('Pide un cambio, una revisión o pregunta por tu proyecto.');
     this.talk.replaceChildren(hi);
   }
   /** Añade algo al final; si estabas abajo, te mantiene abajo. */
   add<T extends HTMLElement>(node: T, follow = false): T {
-    const stick = this === here && (follow || atEnd());
+    const stick = follow ? !!pane(this) : stuck(this);
     this.talk.querySelector('.hello')?.remove();
     this.talk.append(node);
     if (this.busy) this.talk.append(this.wait);
-    if (stick) toEnd();
+    if (stick) bottom(this);
     return node;
   }
   step(cls: string, content: string | HTMLElement) { const d = el('div', `step ${cls}`), h = el('div', 'head'); h.append(content); d.append(h); return this.add(d); }
@@ -131,17 +150,17 @@ class Chat {
   delta(text: string) {
     if (!this.live) { const d = el('div', 'step run'), box = el('div', 'letter'); d.append(box); this.live = { box, text: '' }; this.add(d); }
     const l = this.live; l.text += text;
-    l.timer ??= window.setTimeout(() => { l.timer = undefined; const stick = this === here && atEnd(); letter(l.box, l.text); if (stick) toEnd(); }, 80);
+    l.timer ??= window.setTimeout(() => { l.timer = undefined; const stick = stuck(this); letter(l.box, l.text); if (stick) bottom(this); }, 80);
   }
   text(text: string) {
     const l = this.live; this.live = undefined;
-    if (l) { clearTimeout(l.timer); const stick = this === here && atEnd(); letter(l.box, text); l.box.parentElement!.className = 'step'; if (stick) toEnd(); return; }
+    if (l) { clearTimeout(l.timer); const stick = stuck(this); letter(l.box, text); l.box.parentElement!.className = 'step'; if (stick) bottom(this); return; }
     const d = el('div', 'step'), box = el('div', 'letter'); letter(box, text); d.append(box); this.add(d);
   }
-  working(on: boolean) {
+  working(on: boolean, since = Date.now()) {
     if (on === this.busy) return;
     this.busy = on;
-    if (on) { this.since = Date.now(); this.tick(); const stick = this === here && atEnd(); this.talk.append(this.wait); if (stick) toEnd(); }
+    if (on) { this.since = since; this.tick(); const stick = stuck(this); this.talk.append(this.wait); if (stick) bottom(this); }
     else { this.wait.remove(); if (this.live) { clearTimeout(this.live.timer); letter(this.live.box, this.live.text); this.live.box.parentElement!.className = 'step'; this.live = undefined; } }
   }
   tick() {
@@ -158,14 +177,14 @@ const workerOf = (c?: Chat) => workers.find(w => w.id === c?.row.worker) ?? work
 function paint() {
   if (!here) return;
   here.unread = false;
-  buttons(); controls();
+  buttons(); controls(); crew();
   strip();
 }
 function buttons() { $('stop').hidden = !here?.busy; $<HTMLButtonElement>('send').disabled = !text.value.trim() && !here?.files.length; $('send').hidden = !!here?.busy && $<HTMLButtonElement>('send').disabled; }
 function enter(c: Chat) {
   if (here === c) return;
   if (here) { here.draft = text.value; here.top = atEnd() ? undefined : main.scrollTop; }
-  here = c; demo = undefined; remote.stop(); closeMenu();
+  here = c; demo = undefined; inside = undefined; map = false; show(); remote.stop(); closeMenu();
   main.replaceChildren(c.talk); $('asks').replaceChildren(c.askBox);
   text.value = c.draft; grow();
   c.tick(); if (c.top === undefined) toEnd(); else main.scrollTop = c.top;
@@ -346,6 +365,103 @@ function askCard(c: Chat, a: Ask) {
   c.asks.set(a.id, card); c.askBox.append(card);
 }
 
+// ───────── Oficinas de los ayudantes ─────────
+/** Un ayudante con su personaje, su conversación y su oficina. */
+interface Room { row: Helper; chat: Chat; look: Look; tint: string; role: string; /** Cuándo vino por el encargo y cuándo volvió con el informe. */ came?: number; back?: number; line?: HTMLElement }
+/** Ventana abierta: una oficina, el mapa o ninguna. */
+let inside: Room | undefined, map = false;
+const room = new Office($<HTMLCanvasElement>('room'), calm), log = $('insidelog');
+const thousands = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M` : n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')} mil` : String(n));
+const lasted = (h: Helper) => { if (h.status === 'past') return ''; const s = Math.max(0, Math.round(((h.until ?? Date.now()) - h.since) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+const STATUS = { work: 'Trabajando', ok: 'Terminó', bad: 'Falló', stopped: 'Detenido', past: 'Encargo anterior' };
+const modelName = (id?: string) => id && (catalog()?.models.find(m => m.value !== 'default' && m.id === id)?.name ?? id.replace(/^claude-|-\d{8}$/g, ''));
+const doing = (h: Room) => (h.row.status === 'work' ? [...h.chat.rows.values()].at(-1)?.querySelector('.head')?.textContent || 'Pensando' : STATUS[h.row.status]);
+
+function helped(c: Chat, row: Helper) {
+  let h = c.helpers.get(row.id); const before = h?.row.status;
+  if (!h) {
+    const cast = helperCast(row), chat = new Chat({ ...c.row, key: c.row.key, title: row.name }, true);
+    h = { row, chat, ...cast }; c.helpers.set(row.id, h);
+    if (row.prompt) chat.said(row.prompt);
+    if (!replaying && row.status === 'work') { h.came = performance.now(); chat.director.push({ anim: 'mail', label: 'Encargo nuevo', screen: mailScreen(row.prompt, 'Encargo') }, { anim: 'readmail', label: 'Leyendo el encargo' }, { anim: 'think' }); }
+  }
+  h.row = row; h.chat.working(row.status === 'work', row.since);
+  if (row.status !== 'work' && before !== row.status) {
+    for (const li of h.chat.rows.values()) li.classList.remove('run'); h.chat.rows.clear();
+    if (!replaying && before) { h.back = performance.now(); h.chat.director.push(...(row.status === 'ok' ? [{ anim: 'send', label: 'Enviando su informe' }, { anim: 'success' }] : row.status === 'bad' ? [{ anim: 'fail' }] : []) as Shot[], { anim: 'idle' }); }
+  }
+  now(h); if (c === here && !replaying) crew();
+  if (inside === h) details(); else if (map && c === here) chart();
+}
+/** Refresca la línea de un ayudante en el chat que lo llamó. */
+function now(h: Room) {
+  if (h.line) h.line.textContent = [doing(h), lasted(h.row)].filter(Boolean).join(' · ');
+  if (inside === h) details();
+}
+/** Entrada a la oficina de un ayudante, dentro de la acción que lo llamó. */
+function doorway(c: Chat, id: string) {
+  const d = button('', 'doorway', () => { const h = c.helpers.get(id); if (h) visit(h); else { waiting = id; post({ t: 'helper', key: c.row.key, id }); } }), line = el('span', 'now', STATUS.past);
+  const fill = () => { const h = c.helpers.get(id); if (!h || h.line === line) return; h.line = line; d.prepend(face(h.look)); now(h); };
+  d.append(line, el('b', '', 'Ver su oficina')); d.dataset.helper = id; (d as any).fill = fill;
+  return d;
+}
+let waiting = '';
+/** Cuántos trabajan ahora, junto al modelo. */
+function crew() {
+  for (const d of here?.talk.querySelectorAll<HTMLElement>('.doorway') ?? []) (d as any).fill();
+  const n = [...here?.helpers.values() ?? []].filter(h => h.row.status === 'work').length, b = $('crew');
+  b.hidden = !n; b.replaceChildren(el('i'), String(n), el('span', '', n === 1 ? 'ayudante' : 'ayudantes')); b.setAttribute('aria-label', `${plural(n, 'ayudante', 'ayudantes')} trabajando`);
+  if (waiting && here?.helpers.has(waiting)) { const h = here.helpers.get(waiting)!; waiting = ''; requestAnimationFrame(() => visit(h)); }
+}
+function visit(h: Room) {
+  inside = h; map = false; remoteIn.stop();
+  room.seat(h.row.id, h.look, h.tint); log.replaceChildren(h.chat.talk);
+  details(); show(); bottom(h.chat); $('leave').focus();
+}
+function show() {
+  $('helpers').hidden = !inside && !map; $('inside').hidden = !inside; $('map').hidden = !map; $('upmap').hidden = !inside;
+  $('crew').setAttribute('aria-expanded', String(!$('helpers').hidden));
+  $('htitle').textContent = inside ? inside.row.name : 'Ayudantes';
+}
+function leave() { const h = inside; inside = undefined; map = false; show(); if (h?.line?.isConnected) h.line.closest('button')!.focus(); else text.focus(); }
+function details() {
+  const h = inside; if (!h) return;
+  const r = h.row, m = $('hmeta');
+  m.replaceChildren(el('b', r.status, STATUS[r.status]), ['', lasted(r), r.tokens && `${thousands(r.tokens)} tokens`, h.role, modelName(r.model), r.back && 'en segundo plano'].filter((x, i) => !i || x).join(' · '));
+  $('dismiss').hidden = r.status !== 'work' || !r.task;
+}
+function openMap() { inside = undefined; map = true; chart(); show(); $('leave').focus(); }
+/** Árbol: el personaje principal y, debajo, a quién llamó cada uno. */
+function chart() {
+  const box = $('map'), c = here; if (!c) return;
+  const focus = (document.activeElement as HTMLElement | null)?.dataset?.room, w = workerOf(c);
+  const item = (look: Look, title: string, sub: string, side: string, state: string, run: () => void, id = '') => {
+    const b = button('', `seat ${state}`, run), t = el('span'); t.append(el('b', '', title), el('small', '', sub)); b.append(face(look), t, el('small', 'side', side)); b.dataset.room = id; return b;
+  };
+  const under = (parent?: string): HTMLElement | '' => {
+    const list = [...c.helpers.values()].filter(h => (h.row.parent && c.helpers.has(h.row.parent) ? h.row.parent : undefined) === parent); if (!list.length) return '';
+    const ul = el('ul'); for (const h of list) { const li = el('li'); li.append(item(h.look, h.row.name, [doing(h), h.role, modelName(h.row.model)].filter(Boolean).join(' · '), [lasted(h.row), h.row.tokens && `${thousands(h.row.tokens)} tokens`].filter(Boolean).join('\n'), h.row.status, () => visit(h), h.row.id), under(h.row.id)); ul.append(li); }
+    return ul;
+  };
+  box.replaceChildren(item(w.look, c.row.title || 'Chat nuevo', [`${w.name}, en turno`, modelName(c.running)].filter(Boolean).join(' · '), '', c.busy ? 'work' : 'ok', leave), under());
+  if (focus) box.querySelector<HTMLElement>(`[data-room="${focus}"]`)?.focus();
+}
+/** Dibuja la oficina abierta; también aquí una acción larga acaba en descanso con el móvil. */
+function peek(t: number) {
+  const h = inside; if (!h) return;
+  const d = h.chat.director, call = h.row.status === 'work' && !calm ? remoteIn.step(t, { running: h.chat.rows.size > 0, stalled: !d.pending && d.age(t) > PATIENCE }) : void remoteIn.stop();
+  const shot = call?.shot ?? d.tick(t);
+  room.phone = !call ? undefined : call.phone === 'run' ? 'run' : h.chat.failed ? 'bad' : 'ok';
+  room.sky = { ...office.sky, night: false }; room.memory = office.memory; room.draw(shot, t);
+  const caption = call?.phone === 'done' ? (h.chat.failed ? '¡El móvil! Algo falló' : '¡El móvil! Ya terminó') : shot.label ?? CAPTION[shot.anim]; if ($('hcaption').textContent !== caption) $('hcaption').textContent = caption;
+}
+setInterval(() => { for (const h of here?.helpers.values() ?? []) if (h.row.status === 'work') { h.chat.tick(); now(h); } if (map) chart(); }, 1000);
+
+/** Describe la memoria a quien no ve el dibujo. */
+function remembered(s?: MemoryState) {
+  $('office').setAttribute('aria-label', `Personaje trabajando en su oficina${s ? `. Memoria del proyecto: ${plural(s.count, 'recuerdo', 'recuerdos')}, ${plural(s.pending, 'archivo', 'archivos')} sin auditar` : ''}`);
+}
+
 // ───────── Mensajes de la extensión ─────────
 const mailScreen = (text: string, title: string): Screen => ({ app: 'mail', title, lines: text.split('\n').slice(0, 5).map(t => ({ k: ' ', t })) });
 const firstLine = (s: string) => s.split('\n').find(x => x.trim())?.replace(/[#*`]/g, '').trim().slice(0, 160) ?? '';
@@ -369,20 +485,22 @@ function on(c: Chat, m: ToView) {
       const a = m.action, d = el('span'), [verb, ...rest] = a.label.split(' '), what = rest.join(' ');
       d.append(el('b', '', verb), ' ', a.path ? button(what, 'link', () => post({ t: 'file', path: a.path! })) : what);
       if (a.missing) { const s = el('span', 'missing', 'sin animación'); s.title = `Puedes pedir una animación para: ${a.screen.title}`; d.append(s); }
-      const li = c.step(`run${a.helper ? ' helper' : ''}`, d); c.rows.set(a.id, li);
+      const li = c.step('run', d); c.rows.set(a.id, li);
+      if (a.tool === 'Agent' || a.tool === 'Task') li.append(doorway(c, a.id));
       if (a.screen.lines.length) {
         const box = el('details'), body = el('div', 'code'), diff = a.screen.app === 'editor' || a.screen.app === 'folder';
         code(a.screen.lines, body); box.open = diff || a.anim === 'plan';
         box.append(el('summary', '', diff ? 'Cambio' : a.anim === 'terminal' ? 'Comando y salida' : 'Detalle'), body); li.append(box);
       }
-      if (!a.helper && a.anim !== 'ask') c.director.push({ anim: a.anim, screen: a.screen, label: a.label });
+      if (a.screen.app === 'memory' && c === here && !replaying) office.glow();
+      if (a.anim !== 'ask') c.director.push({ anim: a.anim, screen: a.screen, label: a.label });
       break;
     }
     case 'end': {
       const li = c.rows.get(m.id); c.rows.delete(m.id);
-      if (!li?.classList.contains('helper')) c.failed = !m.ok;
+      c.failed = !m.ok;
       if (li) {
-        const stick = c === here && atEnd();
+        const stick = stuck(c);
         li.classList.remove('run'); li.classList.add(m.ok ? 'ok' : 'bad');
         if (m.summary) li.querySelector('.head')!.after(el('div', 'sum', m.summary));
         // La salida solo aporta si dice más que el resumen.
@@ -391,11 +509,24 @@ function on(c: Chat, m: ToView) {
           if (!box) { box = el('details'); box.append(el('summary', '', 'Resultado')); li.append(box); }
           box.append(el('div', 'code out', m.output));
         }
-        if (stick) toEnd();
+        if (stick) bottom(c);
       }
-      if (!m.ok && !m.denied && !li?.classList.contains('helper')) c.director.push({ anim: 'fail', label: m.summary });
+      if (!m.ok && !m.denied) c.director.push({ anim: 'fail', label: m.summary });
       break;
     }
+    case 'memory': {
+      const { kind, label, items } = m.note, d = el('span'), [verb, ...rest] = label.split(' '); d.append(el('b', '', verb), ` ${rest.join(' ')}`);
+      if (kind === 'ready') { c.add(el('div', 'mark', label)); break; }
+      const li = c.step(`memo ${kind}`, d), list = el('div', 'notes');
+      for (const i of items) { const r = el('div'), name = button(i.title, 'link', () => post({ t: 'file', path: i.path })); if (i.type) r.append(el('i', '', i.type)); r.append(name); if (i.stale) { const s = el('span', 'missing', 'por revisar'); s.title = 'El código que lo respaldaba cambió: puede estar desactualizado.'; r.append(s); } list.append(r); }
+      li.append(list);
+      if (kind === 'nudge') li.append(button('Enviar a auditar', 'alt', () => { if (!c.busy) post({ t: 'send', key: c.row.key, text: '/audit' }); }));
+      if (c === here && !replaying) office.glow();
+      c.director.push({ anim: kind === 'nudge' ? 'pile' : 'recall', label, screen: { app: 'memory', title: label, lines: [] } });
+      break;
+    }
+    case 'helper': helped(c, m.helper); return;
+    case 'in': { const h = c.helpers.get(m.id); if (h) { on(h.chat, m.m); now(h); } return; }
     case 'ask': askCard(c, m.ask); c.director.interrupt({ anim: 'ask' }); chime(660, 660); break;
     case 'unask': c.asks.get(m.id)?.remove(); c.asks.delete(m.id); if (!c.asks.size) c.director.resume(performance.now()); break;
     case 'done': {
@@ -413,11 +544,13 @@ function on(c: Chat, m: ToView) {
       break;
     }
     case 'history': {
+      if (c === here && (inside || map)) { inside = undefined; map = false; show(); }
       c.director.clear(); c.director.push({ anim: 'idle' }); c.working(false); c.clear(); c.asks.clear(); c.askBox.replaceChildren();
       // Reconstruye la conversación sin repetir animaciones ni sonidos.
       const stage = c.director; c.director = new Director(); replaying = true;
       if (m.more) { const d = el('div', 'more'); d.append(button('Mostrar mensajes anteriores', 'alt', () => post({ t: 'all', key: c.row.key }))); c.add(d); }
       for (const e of m.log) on(c, e);
+      for (const h of m.helpers) { helped(c, h.helper); const r = c.helpers.get(h.helper.id)!; for (const e of h.log) on(r.chat, e); now(r); }
       replaying = false; c.director = stage; c.working(false);
       for (const li of c.rows.values()) li.classList.remove('run'); c.rows.clear();
       c.unread = false; c.draft = m.draft; c.top = undefined;
@@ -455,6 +588,7 @@ function onOffice(m: OfficeMsg) {
   switch (m.t) {
     case 'chat': { const c = chats.get(m.key); if (c) on(c, m.m); break; }
     case 'config': sound = m.sound; break;
+    case 'memory': office.memory = m.state; remembered(m.state); break;
     case 'demo': staff(false); demo = { list: Object.keys(ACTS) as Anim[], since: performance.now() }; break;
     case 'office': {
       workers = m.workers;
@@ -656,6 +790,9 @@ $('duty').onclick = () => staff(!!$('staff').hidden);
 $('past').onclick = () => history(!!$('history').hidden);
 $('find').oninput = listPast;
 $('down').onclick = toEnd;
+$('crew').onclick = () => { if (map || inside) leave(); else openMap(); };
+$('upmap').onclick = openMap; $('leave').onclick = leave;
+$('dismiss').onclick = () => { if (here && inside) post({ t: 'stophelper', key: here.row.key, id: inside.row.id }); };
 document.addEventListener('pointerdown', e => { if (!$('history').hidden && !(e.target as HTMLElement).closest('#history, #past')) history(false); });
 new ResizeObserver(() => { const stick = atEnd(); document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`); if (stick) toEnd(); }).observe($('composer'));
 new ResizeObserver(() => document.body.style.setProperty('--foot', `${$('composer').offsetHeight + $('asks').offsetHeight + 12}px`)).observe($('asks'));
@@ -678,6 +815,7 @@ document.addEventListener('keydown', e => {
   if (c) { e.preventDefault(); post({ t: 'focus', key: c.row.key }); }
   else if (e.key !== 'Escape') return;
   else if (!$('menu').hidden) closeMenu();
+  else if (!$('helpers').hidden) leave();
   else if (!$('history').hidden) { history(false); $('past').focus(); }
   else if (!$('staff').hidden) staff(false);
   else if (here?.busy && document.activeElement === text) post({ t: 'stop', key: here.row.key });

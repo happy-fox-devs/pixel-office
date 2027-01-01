@@ -84,7 +84,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 /* Línea de tiempo: cada paso cuelga de un punto */
 .step { position: relative; padding-left: 20px; } .step::before { content: ''; position: absolute; left: 3px; top: .5em; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
 .step:not(:last-child)::after { content: ''; position: absolute; left: 6px; top: calc(.5em + 11px); bottom: -14px; width: 1px; background: var(--line); } .step:has(+ .said)::after, .step:has(+ .mark)::after, .step:has(+ .busy)::after { display: none; }
-.step.ok::before { background: var(--ok); } .step.bad::before { background: var(--bad); } .step.run::before { background: #6ab7ff; animation: pulse 1s steps(2) infinite; } .step.helper { margin-left: 18px; }
+.step.ok::before { background: var(--ok); } .step.bad::before { background: var(--bad); } .step.run::before { background: #6ab7ff; animation: pulse 1s steps(2) infinite; }
 .step .letter { padding: 0; } .letter p { margin: 8px 0; } .letter li { margin: 3px 0; }
 .step .head { overflow-wrap: anywhere; } .step .head .link { overflow-wrap: anywhere; } .step .sum { color: var(--dim); overflow-wrap: anywhere; } .step.bad .sum { color: var(--bad); }
 .missing { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px dashed var(--dim); border-radius: 3px; color: var(--dim); font-size: 11px; }
@@ -116,3 +116,23 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .opt.at, .opt:hover { background: var(--vscode-list-activeSelectionBackground, #04395e); color: var(--vscode-list-activeSelectionForeground, #fff); } .opt.at small, .opt:hover small { color: inherit; opacity: .8; }
 #menu.mode .opt { flex-wrap: wrap; row-gap: 0; } #menu.mode .opt b { flex: 1; } #menu.mode .opt small { order: 1; flex: 1 0 100%; white-space: normal; }
 @media (max-width: 340px) { #cache svg { display: none; } }
+
+.step.memo::before { border-radius: 0; background: #2fb3a3; transform: rotate(45deg); } .step.memo > button { margin-top: 6px; }
+.notes div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; margin-top: 3px; } .notes i { color: var(--dim); font-style: normal; font-size: .92em; } .notes .link { text-align: left; overflow-wrap: anywhere; }
+/* Ayudantes */
+.doorway { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 5px; padding: 4px 9px 4px 5px; border: 1px solid var(--line); border-radius: 5px; background: none; color: inherit; text-align: left; } .doorway:hover { background: var(--vscode-list-hoverBackground); }
+.doorway canvas { flex: none; width: 26px; height: 26px; image-rendering: pixelated; } .doorway .now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); } .doorway b { flex: none; font-weight: 500; color: var(--vscode-textLink-foreground); }
+#crew { display: flex; align-items: center; gap: 5px; } #crew i { width: 7px; height: 7px; background: var(--accent); animation: pulse 1s steps(2) infinite; }
+#helpers { position: fixed; z-index: 3; inset: 35px 0 var(--foot, 96px); display: flex; flex-direction: column; padding: 10px 10px 8px; background: #0008; }
+.window { display: flex; flex-direction: column; min-height: 0; width: 100%; max-width: 680px; margin: 0 auto; overflow: hidden; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); border: 1px solid var(--vscode-widget-border, var(--line)); border-radius: 8px; box-shadow: 0 8px 28px #0009; }
+.window:has(#inside:not([hidden])) { flex: 1; }
+.window header { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 8px; } .window header button { flex: none; padding: 4px; background: none; box-shadow: none; } .window header button:hover { background: var(--vscode-toolbar-hoverBackground); } .window h2 { flex: 1; min-width: 0; margin: 0 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.08em; }
+#inside { flex: 1; min-height: 0; display: flex; flex-direction: column; } #hmeta { flex: none; margin: 0; padding: 0 12px 8px; color: var(--dim); } #hmeta b { color: var(--vscode-foreground); font-weight: 600; } #hmeta b.bad { color: var(--bad); }
+.view { position: relative; flex: none; background: #2a2340; text-align: center; line-height: 0; } .view canvas { width: min(100%, min(27vh, (100vh - var(--foot, 96px)) * .36) * 272 / 206); aspect-ratio: 272 / 206; image-rendering: pixelated; }
+#hcaption { position: absolute; left: 8px; bottom: 7px; max-width: calc(100% - 16px); margin: 0; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #fff8e7; color: #3a3350; border: 2px solid #3a3350; font: 600 11px/1.4 var(--mono); } #hcaption:empty { display: none; }
+#insidelog { flex: 1; min-height: 0; overflow-y: auto; } .window footer { flex: none; padding: 8px 12px; border-top: 1px solid var(--line); } .window footer:has([hidden]) { display: none; }
+#map { min-height: 0; overflow-y: auto; padding: 0 8px 10px; } #map ul { margin: 0 0 0 20px; padding: 0; list-style: none; } #map li { position: relative; padding-left: 14px; } #map li::before { content: ''; position: absolute; left: 0; top: -6px; width: 10px; height: 28px; border: solid var(--line); border-width: 0 0 1px 1px; border-radius: 0 0 0 5px; } #map li:not(:last-child)::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.seat { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 7px; border-radius: 5px; background: none; color: inherit; text-align: left; } .seat:hover { background: var(--vscode-list-hoverBackground); } .seat canvas { flex: none; width: 34px; height: 34px; image-rendering: pixelated; } .seat.ok canvas, .seat.stopped canvas { opacity: .65; } #map > .seat canvas { opacity: 1; }
+.seat span { flex: 1; min-width: 0; } .seat b, .seat span small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .seat b { font-weight: 600; } .seat small { color: var(--dim); } .seat .side { flex: none; text-align: right; white-space: pre; } .seat.bad span small { color: var(--bad); }
+@media (max-width: 400px) { #crew span { display: none; } .seat .side { display: none; } }
+@media (prefers-reduced-motion: reduce) { #crew i { animation: none; } }
