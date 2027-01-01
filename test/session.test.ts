@@ -143,7 +143,7 @@ test('cambio de turno: rechazar deja la pregunta pendiente para el próximo env�
 test('repetir estado: ocupado y preguntas pendientes', async () => {
   const r = rig(async function* (_t, o) { yield init; await o.canUseTool('Bash', { command: 'x' }, { signal: new AbortController().signal, toolUseID: 't' }); yield ok('ok'); });
   await r.s.send('x'); await tickle(); r.out.length = 0; r.s.replay();
-  assert.deepEqual(r.kinds(), ['mode', 'setup', 'think', 'ask']); assert.equal(r.s.busy, true);
+  assert.deepEqual(r.kinds(), ['mode', 'setup', 'cache', 'think', 'ask']); assert.equal(r.s.busy, true);
 });
 test('cuentas propias: aisladas, con historial común que sobrevive al borrarlas', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'po-')), main = path.join(root, 'main'), dir = path.join(root, 'acc/a');

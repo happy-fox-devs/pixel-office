@@ -1,5 +1,6 @@
 import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, outputText, summarize } from './actions.ts';
+import { cacheFrom, type Cache } from './cache.ts';
 import { toCatalog } from './catalog.ts';
 import type { Answer, Ask, Catalog, Mode, Setup, ToView } from './protocol.ts';
 
@@ -48,6 +49,7 @@ export class Session {
   mode: Mode = 'default';
   setup: Setup = {};
   private running?: string;
+  cache?: Cache;
   private live?: Live;
   private tools = new Map<string, { tool: string; input: any; denied?: boolean }>();
   private asks = new Map<string, { ask: Ask; finish: (a: Answer) => void }>();
@@ -161,6 +163,7 @@ export class Session {
         if ((m.subtype === 'init' || m.subtype === 'status') && m.permissionMode && MODES.includes(m.permissionMode as Mode) && m.permissionMode !== this.mode) {
           this.mode = m.permissionMode as Mode; emit({ t: 'mode', mode: this.mode });
         }
+        if (m.subtype === 'compact_boundary') this.setCache(undefined);
         if (m.subtype === 'compact_boundary') emit({ t: 'mark', text: 'Conversación resumida para liberar espacio' });
         if (m.subtype === 'api_retry') emit({ t: 'wait', label: 'El servicio está ocupado; reintentando' });
         break;
@@ -169,6 +172,7 @@ export class Session {
         live.busy = true;
         if (m.error === 'rate_limit' && m.parent_tool_use_id === null) live.limited = true;
         const helper = m.parent_tool_use_id !== null;
+        if (!helper) this.setCache(cacheFrom(m.message.usage, Date.now(), this.cache));
         for (const b of m.message.content) {
           if (b.type === 'text' && !helper && b.text.trim()) { live.lastText = b.text; emit({ t: 'text', text: b.text }); }
           else if (b.type === 'tool_use') {
@@ -261,6 +265,7 @@ export class Session {
   replay() {
     this.d.emit({ t: 'mode', mode: this.mode });
     this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
+    this.d.emit({ t: 'cache', cache: this.cache });
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
   }
@@ -290,10 +295,13 @@ export class Session {
     this.setup = next;
     try {
       if (q && next.model !== before.model) { await q.setModel(next.model); this.running = undefined; }
+      // Cada modelo tiene su propia caché.
+      if (next.model !== before.model) this.setCache(undefined);
       if (q && next.effort !== before.effort) await q.applyFlagSettings({ effortLevel: next.effort ?? null });
     } catch { this.setup = before; this.d.emit({ t: 'mark', text: 'No se pudo cambiar el modelo' }); }
     this.d.emit({ t: 'setup', setup: this.setup, running: this.running });
   }
+  private setCache(c?: Cache) { if (c !== this.cache) { this.cache = c; this.d.emit({ t: 'cache', cache: c }); } }
   private async catalog(live: Live) {
     try { const [i, commands] = [await live.q.initializationResult(), await live.q.supportedCommands()]; this.d.onCatalog?.(toCatalog({ ...i, commands })); } catch { /* queda el anterior */ }
   }
@@ -309,6 +317,7 @@ export class Session {
     this.epoch++;
     this.shutdown();
     this.clearAsks();
+    this.setCache(undefined);
     this.id = id; this.allowSwitch = false; this.approved = undefined; this.handedOver = false;
   }
 

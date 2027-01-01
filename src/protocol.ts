@@ -1,4 +1,5 @@
 /** Mensajes entre la extensión y la oficina. */
+import type { Cache } from './cache.ts';
 import type { Usage } from './usage.ts';
 
 export type Anim =
@@ -64,6 +65,7 @@ export type ToView =
   | { t: 'unask'; id: string }
   | { t: 'done'; status: 'ok' | 'error' | 'stopped'; text: string; login?: boolean; /** Lo cortó el límite del plan. */ limit?: boolean }
   | { t: 'mode'; mode: Mode }
+  | { t: 'cache'; cache?: Cache }
   /** `running` es el modelo que respondió de verdad. */
   | { t: 'setup'; setup: Setup; running?: string }
   | { t: 'history'; log: ToView[]; /** Cuántos eventos anteriores no se enviaron. */ more: number; draft: string };

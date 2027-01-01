@@ -18,6 +18,7 @@ correos, y su animación sigue lo que Claude está haciendo de verdad.
 - **Chats anteriores:** botón del reloj, arriba a la derecha, con búsqueda. Al abrir uno puedes continuarlo.
 - **Tamaño de la oficina:** arrastra el borde entre la oficina y el chat; doble clic lo restablece.
 - **Cuadro de escribir:** `/` muestra comandos y skills, `@` menciona archivos, `+` adjunta; también puedes pegar o arrastrar imágenes. El nombre del modelo abre modelo y esfuerzo.
+- **Reloj:** lo que queda de caché en ese chat. Escribir antes de que acabe gasta mucho menos uso; cada respuesta lo reinicia. Desaparece al caducar, al cambiar de modelo o de cuenta.
 - **Archivo abierto:** Claude sabe qué archivo o selección tienes en el editor. Pulsa su etiqueta para no compartirlo.
 - **Modos:** Manual, Aceptar ediciones, Plan y Auto; `Mayús+Tab` los cambia. Tus reglas de Claude Code también se aplican.
 - **Skills, plugins, MCP, hooks y CLAUDE.md:** los de tu Claude Code, sin configurar nada. `/plugin`, `/permissions`, `/hooks` y `/agents` se abren en la terminal. Un personaje con otra cuenta comparte skills, agentes, comandos y CLAUDE.md, pero no plugins, MCP personales ni ajustes.

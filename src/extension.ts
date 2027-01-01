@@ -7,6 +7,7 @@ import { getSessionMessages, listSessions, query } from '@anthropic-ai/claude-ag
 import { accountEmail, accountEnv, currentAccount, prepareAccount, removeAccount, sessionAccount } from './account.ts';
 import { locateClaude } from './locate.ts';
 import { cleanWorker, DEFAULT_LOOK } from './look.ts';
+import { savedCache } from './cache.ts';
 import { askCatalog } from './catalog.ts';
 import { findFiles, ideNote, mention, type Open } from './files.ts';
 import type { Attachment, Catalog, Mode, OfficeMsg, Setup, ToHost, ToView, Worker } from './protocol.ts';
@@ -199,7 +200,12 @@ class Office implements vscode.WebviewViewProvider {
     const id = c.session.id;
     if (id && !c.log.length) {
       let old: ToView[] = [];
-      try { old = toEvents(await getSessionMessages(id, { dir: this.cwd }), this.cwd); } catch { /* se trata como borrado */ }
+      try { 
+        const rows = await getSessionMessages(id, { dir: this.cwd });
+        old = toEvents(rows, this.cwd);
+        // La caché es de cada cuenta: tras un cambio de turno no sirve.
+        if (c.session.id === id && !c.session.handedOver) c.session.cache ??= savedCache(rows as Parameters<typeof savedCache>[0]);
+      } catch { /* se trata como borrado */ }
       if (c.session.id !== id) return;
       // Claude Code borra los chats antiguos: sin historial no se puede continuar.
       if (old.length) c.log.unshift(...old); else if (!c.session.busy) { c.session.reset(); c.title = ''; }

@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it';
 import type { Ask, Answer, Anim, Attachment, Catalog, ChatRow, Effort, Setup, Look, Mode, OfficeMsg, Screen, SessionRow, ToHost, ToView, WorkerRow } from '../protocol.ts';
 import { EXTRAS, HAIRS, PANTS, randomLook, SKINS, STYLES, TOPS } from '../look.ts';
 import { exhausted, pctNow, when, type Usage, type Window } from '../usage.ts';
+import type { Cache } from '../cache.ts';
 import { Breaks } from './breaks.ts';
 import { Director, type Shot } from './director.ts';
 import { ACTS, Office, portrait } from './office.ts';
@@ -91,7 +92,7 @@ class Chat {
   talk = el('div', 'talk'); askBox = el('div');
   rows = new Map<string, HTMLElement>(); asks = new Map<string, HTMLElement>();
   busy = false; unread = false; draft = ''; mode: Mode = 'default'; top?: number;
-  setup: Setup = {}; running?: string; files: Attachment[] = [];
+  setup: Setup = {}; running?: string; files: Attachment[] = []; cache?: Cache;
   row: ChatRow;
   private wait = el('div', 'busy'); private waitText = el('span'); private since = 0;
   private live?: { box: HTMLElement; text: string; timer?: number };
@@ -204,6 +205,17 @@ function duty() {
   $('dutyname').textContent = w.name; portrait($<HTMLCanvasElement>('dutyface'), w.look);
 }
 function svg(d: string) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 16 16'); p.setAttribute('d', d); s.append(p); return s; }
+/** Cuánto queda de caché en este chat. */
+function cacheClock() {
+  const c = here?.cache, ms = (c?.until ?? 0) - Date.now(), box = $('cache');
+  box.hidden = ms <= 0;
+  if (!c || ms <= 0) return;
+  const m = Math.floor(ms / 60000), t = m ? `${m}m` : '<1m', k = c.tokens >= 1000 ? `${Math.round(c.tokens / 1000)} mil` : String(c.tokens);
+  box.replaceChildren(svg('M8 4.6V8l2.3 1.4M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 0 1 8 2.2'), t); box.classList.toggle('soon', ms < c.ttl / 6);
+  box.title = `Caché del chat: quedan ${m ? `${m} min` : 'menos de 1 min'}. Si escribes antes, Claude reutiliza ${k} tokens y gasta mucho menos uso. Cada respuesta reinicia el reloj.`;
+  box.setAttribute('aria-label', box.title);
+}
+setInterval(cacheClock, 5000);
 function gauge(w: Window) {
   const p = pctNow(w, Date.now())!, g = el('span', `gauge${p >= 90 ? ' hot' : p >= 70 ? ' warm' : ''}`), i = el('i'); i.style.width = `${p}%`; g.append(i); return g;
 }
@@ -214,8 +226,6 @@ function meter() {
   const list = ([['5 h', u?.five], ['Sem', u?.week]] as [string, Window | undefined][]).filter(x => x[1]) as [string, Window][];
   box.hidden = !list.length;
   box.replaceChildren(...list.flatMap(([n, w]) => [el('span', '', n), gauge(w), el('span', '', percent(w))]));
-  const r = u?.five?.resets, left = r ? Math.round((r - now) / 60000) : 0, clock = $('renew'); clock.hidden = left <= 0;
-  if (left > 0) { const t = left < 60 ? `${left}m` : `${Math.floor(left / 60)}h ${left % 60}m`; clock.replaceChildren(svg('M8 4.6V8l2.3 1.4M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 0 1 8 2.2'), t); clock.title = `El uso de 5 horas se renueva en ${t}`; }
   box.setAttribute('aria-label', `Uso. ${list.map(([n, w]) => `${n}: ${percent(w)}`).join('. ')}`);
 }
 setInterval(() => { if (!editing) meter(); }, 20000);
@@ -337,6 +347,7 @@ function on(c: Chat, m: ToView) {
   if (c === here && !['mode', 'setup', 'history'].includes(m.t)) demo = undefined;
   switch (m.t) {
     case 'mode': c.mode = m.mode; break;
+    case 'cache': c.cache = m.cache; if (c === here) cacheClock(); return;
     case 'setup': c.setup = m.setup; c.running = m.running ?? (m.setup.model ? undefined : c.running); break;
     case 'user':
       c.said(m.text, m.images); c.working(true); chime(880, 1175);
@@ -579,7 +590,7 @@ function controls() {
   const name = list.find(m => m.value === model)?.name ?? list.find(m => m.value !== 'default' && m.id === id)?.name ?? model ?? id ?? 'Modelo', e = EFFORTS.find(x => x[0] === effort)?.[1];
   $('model').replaceChildren(el('b', '', name), e ? ` ${e}` : '');
   $('mode').textContent = MODES.find(m => m[0] === here!.mode)![1];
-  chips();
+  cacheClock(); chips();
 }
 
 // Adjuntos
@@ -629,7 +640,6 @@ composer.ondrop = e => {
   if (uris) post({ t: 'drop', key: here.row.key, uris: uris.split(/\r?\n/).filter(u => u && !u.startsWith('#')) }); else void addFiles(here, [...e.dataTransfer.files]);
 };
 document.addEventListener('pointerdown', e => { if (!$('menu').hidden && !(e.target as HTMLElement).closest('#menu, .bar, #text')) closeMenu(); });
-$('renew').onclick = () => staff(true);
 
 $('stop').onclick = () => here && post({ t: 'stop', key: here.row.key });
 $('new').onclick = () => post({ t: 'newchat' });
