@@ -195,7 +195,7 @@ function monitor(g: G, app: ScreenApp, t: number, mood: Anim) {
 interface Pose {
   /** Manos respecto al pie: [x, y]. 'near' es la del lado hacia el que mira. */
   near: Pt; far: Pt; bob?: number; lift?: number; eyes?: 'open' | 'closed' | 'happy' | 'sad' | 'up'; mouth?: 'flat' | 'smile' | 'open' | 'sad';
-  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'failed' | 'cloth' | 'orb';
+  hold?: 'paper' | 'cup' | 'phone' | 'book' | 'pen' | 'envelope' | 'cig' | 'can' | 'mobile' | 'guitar' | 'pizza' | 'folder' | 'failed' | 'comic' | 'cloth' | 'orb';
 }
 interface Body { back: boolean; flip: boolean; sit: boolean; walk?: number }
 
@@ -227,6 +227,7 @@ function person(g: G, fx: number, fy: number, b: Body, p: Pose, k: Look) {
     if (p.hold === 'folder' || p.hold === 'failed') folder(R, hx, yy, p.hold === 'failed');
     if (p.hold === 'cloth') { R(hx - 1, yy - 3, 7, 4, C.paper); R(hx + 1, yy + 1, 5, 2, '#d8cfba'); }
     if (p.hold === 'orb') { R(hx - 1, yy - 6, 6, 6, C.ink); R(hx, yy - 5, 4, 4, '#5fe0d0'); R(hx, yy - 5, 2, 2, C.paper); }
+    if (p.hold === 'comic') { R(hx - 10, yy - 8, 16, 11, C.ink); R(hx - 9, yy - 7, 7, 9, C.red); R(hx - 1, yy - 7, 6, 9, C.yellow); R(hx - 8, yy - 6, 5, 3, C.paper); R(hx, yy - 5, 4, 4, C.red); R(hx - 7, yy - 2, 3, 3, C.blue); }
     if (p.hold === 'pen') R(hx + 2, yy - 4, 1, 5, C.blue);
     if (p.hold === 'book') { R(hx - 9, yy - 5, 16, 8, C.ink); R(hx - 8, yy - 6, 7, 8, C.paper); R(hx - 1, yy - 6, 7, 8, '#eadfc8'); R(hx - 7, yy - 4, 5, 1, C.metal); R(hx, yy - 4, 5, 1, C.metal); R(hx - 7, yy - 2, 4, 1, C.metal); R(hx, yy - 2, 4, 1, C.metal); }
   };
@@ -289,8 +290,8 @@ function chair(g: G, x: number, y: number, part: 'base' | 'back', facing: boolea
 }
 
 // ───────── Animaciones ─────────
-type Spot = 'memory' | 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug' | 'window' | 'plant';
-const SPOTS: Record<Spot, { x: number; y: number }> = { memory: { x: 94, y: 97 }, desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 }, window: { x: 40, y: 20 }, plant: { x: 36, y: 108 } };
+type Spot = 'memory' | 'darts' | 'desk' | 'cabinet' | 'board' | 'coffee' | 'rug' | 'window' | 'plant';
+const SPOTS: Record<Spot, { x: number; y: number }> = { memory: { x: 94, y: 97 }, darts: { x: 42, y: 98 }, desk: { x: 77, y: 42 }, cabinet: { x: 33, y: 28 }, board: { x: 20, y: 86 }, coffee: { x: 112, y: 33 }, rug: { x: 74, y: 78 }, window: { x: 40, y: 20 }, plant: { x: 36, y: 108 } };
 const DOOR = { x: 5, y: 50 };
 interface Act {
   at: Spot; back?: boolean; flip?: boolean; app?: ScreenApp;
@@ -302,6 +303,9 @@ interface Act {
 }
 const wave = (t: number, ms: number, a = 1) => Math.sin((t / ms) * Math.PI * 2) * a;
 const typing = (t: number, ms = 220): Pose => ({ near: [10, -17 + (Math.floor(t / ms) % 2 ? -2 : 0)], far: [3, -17 + (Math.floor(t / ms) % 2 ? 0 : -2)], bob: Math.floor(t / 440) % 2 ? 0 : 1 });
+const gesture = (c: number): Pose | undefined =>
+  c > 7000 && c < 9200 ? { near: [5, -24], far: [3, -15], eyes: 'up', mouth: 'flat' } : c > 14000 && c < 17000 ? typing(c, 170)
+  : c > 21000 && c < 22600 ? { near: [11, -38], far: [-11, -38], eyes: 'closed', mouth: 'open', lift: 1 } : undefined;
 const blink = (t: number) => (t % 3200 < 140 ? 'closed' : 'open') as 'closed' | 'open';
 
 /**
@@ -309,7 +313,8 @@ const blink = (t: number) => (t % 3200 < 140 ? 'closed' : 'open') as 'closed' | 
  * escribe su entrada aquí y asígnala a la herramienta en `LOOKS` (actions.ts).
  */
 export const ACTS: Record<Anim, Act> = {
-  idle: { at: 'desk', app: 'desktop', pose: t => ({ near: [9, -12], far: [-7, -12], bob: wave(t, 2600) > 0 ? 0 : 1, eyes: blink(t), mouth: 'smile' }) },
+  // Un rato tranquilo, con algún gesto de vez en cuando para que no parezca parado.
+  idle: { at: 'desk', app: 'desktop', pose: t => gesture(t % 27000) ?? ({ near: [9, -12], far: [-7, -12], bob: wave(t, 2600) > 0 ? 0 : 1, eyes: blink(t), mouth: 'smile' }) },
   mail: {
     at: 'desk', app: 'mail', pose: t => ({ near: [9, t > 700 ? -16 : -12], far: [-7, -12], eyes: t > 500 ? 'open' : blink(t), mouth: t > 700 ? 'open' : 'flat', lift: t > 700 && t < 900 ? 2 : 0 }),
     fx: (g, t, x, y) => {
@@ -409,6 +414,43 @@ export const ACTS: Record<Anim, Act> = {
     at: 'window', back: true, pose: t => ({ near: [7, -12], far: [-7, -12], bob: wave(t, 3000) > 0 ? 0 : 1 }),
     under: (g, t) => { const a = 15 + ((t / 90) % 40), flap = Math.floor(t / 170) % 2; if (a < 42) { face(g, 'R', 0, a, 50, 1, 1, C.ink); face(g, 'R', 0, a - 1, 50 + flap, 1, 1, C.ink); face(g, 'R', 0, a + 1, 50 + flap, 1, 1, C.ink); } },
   },
+  comic: { at: 'desk', pose: t => (t % 4600 > 3300 ? { near: [7, -14], far: [-3, -14], hold: 'comic', eyes: 'happy', mouth: 'open', bob: Math.floor(t / 130) % 2 } : { near: [7, -14 - (t % 4600 < 160 ? 2 : 0)], far: [-3, -14], hold: 'comic', eyes: t % 2300 < 2000 ? 'open' : 'closed', mouth: 'smile' }) },
+  cube: {
+    at: 'desk', pose: t => (t % 9000 > 7600 ? { near: [9, -36], far: [-9, -36], eyes: 'happy', mouth: 'open', lift: t % 400 < 200 ? 1 : 0 } : { near: [7 - (t % 500 < 140 ? 2 : 0), -16], far: [-3 + (t % 900 < 140 ? 2 : 0), -16], eyes: blink(t), mouth: t % 3000 < 700 ? 'flat' : 'smile' }),
+    fx: (g, t, x, y) => {
+      const done = t % 9000 > 7600, n = Math.floor((t % 9000) / 500), cx = Math.round(x + (done ? 6 : -2)), cy = Math.round(y + (done ? -3 : 18)), all = [C.red, C.yellow, C.green, C.blue, C.paper, '#f08a3c'];
+      rect(g, cx - 1, cy - 1, 10, 10, C.ink); for (let i = 0; i < 9; i++) rect(g, cx + (i % 3) * 3, cy + Math.floor(i / 3) * 3, 2, 2, done || i * 2 < n - 3 ? C.green : all[(i * 5 + n * (1 + (i % 3))) % 6]);
+    },
+  },
+  plane: {
+    at: 'desk', flip: true, pose: t => { const c = t % 3800; return c < 800 ? { near: [3 + wave(c, 500, 1), -27], far: [-7, -12], eyes: 'open', mouth: 'flat' } : c < 1200 ? { near: [15, -25], far: [-7, -12], mouth: 'open' } : { near: [9, -12], far: [-7, -12], eyes: c > 3200 ? 'happy' : 'open', mouth: 'smile' }; },
+    fx: (g, t, x, y) => {
+      const c = t % 3800, k = Math.max(0, (c - 850) / 2300), px = Math.round(x - (c < 800 ? 5 : 16) - k * 66), py = Math.round(y + 10 + k * 34 - Math.sin(Math.min(1, k * 1.3) * Math.PI) * 16); if (k > 1) return;
+      for (let i = 0; i < 4; i++) rect(g, px + i * 2, py - i, 3, 1 + i, i % 2 ? '#dfe6f2' : C.paper); rect(g, px - 1, py, 9, 1, C.ink); rect(g, px + 2, py + 1, 4, 1, '#b9c4d6');
+    },
+  },
+  music: {
+    at: 'desk', pose: t => ({ near: [9, -13 - (t % 520 < 200 ? 2 : 0)], far: [-7, -13], eyes: 'closed', mouth: t % 4200 > 2900 ? 'open' : 'smile', bob: t % 520 < 260 ? 1 : 0 }),
+    fx: (g, t, x, y) => { const h = y + 17 + (t % 520 < 260 ? 1 : 0); rect(g, x - 7, h - 15, 14, 2, C.dark); rect(g, x - 5, h - 16, 10, 1, C.darkL); for (const a of [-8, 6]) { rect(g, x + a, h - 9, 3, 6, C.dark); rect(g, x + a, h - 8, 2, 4, C.jeans); }
+      for (let i = 0; i < 2; i++) { const k = (t / 2200 + i / 2) % 1; icon(g, 'note', Math.round(x + (i ? 11 : -16) + wave(t + i * 500, 1000, 2)), Math.round(y + 4 - k * 16), i ? C.hoodieD : C.jeans); } },
+  },
+  yoga: {
+    at: 'rug', pose: t => { const k = t % 7200, m = Math.min(1, (k % 3600) / 700); return k < 3600 ? { near: [10 - m, -14 - m * 28], far: [-10 + m, -14 - m * 28], eyes: 'closed', mouth: 'smile', bob: wave(t, 3000) > 0 ? 0 : 1 } : { near: [7 + m * 11, -21], far: [-7 - m * 11, -21], eyes: 'closed', mouth: 'smile', bob: wave(t, 3000) > 0 ? 0 : 1 }; },
+    under: g => { poly(g, [iso(58, 72), iso(92, 72), iso(92, 86), iso(58, 86)], '#8a5cc0'); poly(g, [iso(60, 74), iso(90, 74), iso(90, 84), iso(60, 84)], '#b08be0'); },
+  },
+  darts: {
+    at: 'darts', back: true, flip: true, pose: t => { const c = t % 1500; return t % 6000 > 4500 ? { near: [11, -36], far: [-11, -36], lift: t % 360 < 180 ? 2 : 0 } : c < 700 ? { near: [7, -29], far: [-7, -13] } : c < 1000 ? { near: [16, -27], far: [-7, -13] } : { near: [8, -13], far: [-7, -13] }; },
+    under: g => { for (const [d, c] of [[0, C.ink], [1, C.red], [3, C.paper], [5, C.red]] as const) face(g, 'L', 0, 105 + d, 36 + d, 13 - d * 2, 13 - d * 2, c); face(g, 'L', 0, 111, 42, 1, 1, C.yellow); },
+    fx: (g, t, x, y) => {
+      const n = Math.floor((t % 6000) / 1500), c = t % 1500; for (let i = 0; i < 3; i++) {
+        const [tx, ty] = iso(0, [110, 113, 112][i], [44, 39, 42][i]), k = i < n ? 1 : i > n ? -1 : (c - 750) / 260; if (k < 0 && i !== n) continue;
+        const q = Math.max(0, Math.min(1, k)), hx = x - (c < 700 || i < n ? 9 : 16), hy = y + 12, px = Math.round(hx + (tx - hx) * q), py = Math.round(hy + (ty - hy) * q - Math.sin(q * Math.PI) * 3);
+        rect(g, px, py, 4, 1, C.ink); rect(g, px + 3, py - 1, 2, 3, [C.blue, C.green, C.yellow][i]);
+      }
+    },
+  },
+  // El gato llega y se va por su cuenta: lo dibuja `Office`.
+  cat: { at: 'rug', flip: true, pose: t => (t < 1900 ? { near: [9, -12], far: [-7, -12], mouth: t > 700 ? 'open' : 'flat', lift: t > 700 && t < 900 ? 2 : 0 } : { near: [13 + wave(t, 900, 2), -11], far: [-6, -13], eyes: 'happy', mouth: 'smile', bob: 1 }), fx: (g, t, x, y) => { const k = ((t - 2400) % 2000) / 2000; if (t > 2400 && k < 0.7) icon(g, 'heart', Math.round(x - 21 + wave(t, 700, 1)), Math.round(y + 22 - k * 18), C.red); } },
   // Fuera de la oficina: se dibuja en `park`.
   park: { at: 'rug', pose: () => ({ near: [9, -12], far: [-7, -12] }) },
   generic: { at: 'desk', app: 'gear', pose: t => ({ near: [13, -22 + wave(t, 900, 2)], far: [-13, -22 - wave(t, 900, 2)], eyes: blink(t), mouth: 'flat' }), fx: (g, t, x, y) => bubble(g, x + 8, y, 'gear') },
@@ -478,6 +520,18 @@ function alert(g: G, x: number, y: number, ok: boolean, t: number) {
   if (ok) { for (let i = 0; i < 3; i++) rect(g, x - 4 + i, y - 12 + i, 2, 2, C.paper); for (let i = 0; i < 6; i++) rect(g, x - 1 + i, y - 11 - i, 2, 2, C.paper); }
   else for (let i = 0; i < 7; i++) { rect(g, x - 3 + i, y - 16 + i, 2, 2, C.paper); rect(g, x + 3 - i, y - 16 + i, 2, 2, C.paper); }
   if (t < 700) for (const d of [-11, 11]) rect(g, x + d, y - 16, 1, 8, C.yellow);
+}
+
+/** El gato de la oficina. `walk`: va andando; si no, está sentado y mueve la cola. */
+function cat(g: G, x: number, y: number, t: number, walk: boolean, left: boolean) {
+  x = Math.round(x); y = Math.round(y);
+  const R = (a: number, b: number, w: number, h: number, c: string) => rect(g, left ? x - a - w + 1 : x + a, y + b, w, h, c), fur = '#e0913f', dark = '#b0662a', s = Math.floor(t / 130) % 2;
+  R(-6, -1, 13, 2, 'rgba(50,25,20,.28)');
+  if (walk) { R(-6, -7, 11, 5, fur); R(-4, -7, 1, 3, dark); R(-1, -7, 1, 3, dark); for (const [a, k] of [[-6, s], [-3, 1 - s], [1, s], [4, 1 - s]]) R(a, -2, 2, 2 - k, k ? dark : fur); R(-8, -11, 2, 5, fur); R(-9, -12 + s, 2, 2, dark); }
+  else { R(-4, -8, 8, 8, fur); R(-3, -7, 1, 4, dark); R(-1, -7, 1, 4, dark); R(0, -4, 4, 4, '#f6d3a5'); const w = Math.round(wave(t, 1100, 2)); R(-7, -2, 4, 2, fur); R(-8, -5 + w, 2, 4, fur); }
+  const hx = walk ? 3 : -1, hy = walk ? -12 : -15;
+  R(hx, hy, 8, 7, fur); R(hx, hy - 2, 2, 2, fur); R(hx + 6, hy - 2, 2, 2, fur); R(hx + 1, hy, 1, 2, dark); R(hx + 4, hy, 1, 2, dark);
+  const shut = !walk; R(hx + 3, hy + 3, 1, shut ? 1 : 2, C.ink); R(hx + 6, hy + 3, 1, shut ? 1 : 2, C.ink); R(hx + 4, hy + 5, 3, 1, '#f6d3a5'); R(hx + 5, hy + 4, 1, 1, '#d96a6a');
 }
 
 const SAMPLE: MemoryState = { count: 9, types: NODES.map(n => n[2]), pending: 0, hooks: true };
@@ -563,6 +617,8 @@ export class Office {
   visitors: ReadonlyMap<string, Visitor> = new Map();
   private guests: Guest[] = [];
   private served = new Set<string>();
+  /** El gato, mientras está de visita. */
+  private cat?: { x: number; y: number; walk: boolean; left: boolean };
   /** Algo de fondo terminó mientras trabaja. */
   buzz?: { ok: boolean; since: number };
   /** Momento en que se usó la memoria por última vez. */
@@ -617,7 +673,7 @@ export class Office {
   /** La oficina pasa a ser la de otra persona, sin relevo. */
   seat(who: string, look: Look, tint: string) {
     if (who === this.who) return;
-    this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.served.clear(); this.entered = -1e9;
+    this.who = who; this.look = look; this.tint = tint; this.sunKey = -1; this.pos = { ...SPOTS.desk }; this.shift = this.shot = undefined; this.guests = []; this.served.clear(); this.cat = undefined; this.entered = -1e9;
   }
   /** Hay relevo de turno; salir y volver la misma persona no cuenta. */
   get changing() { return !!this.shift && this.shift.who !== this.who; }
@@ -661,12 +717,21 @@ export class Office {
     if (this.absent) face(g, 'R', 12, 66, 24, 28, 18, '#10121f'); else monitor(g, shot.screen?.app ?? a.app ?? 'desktop', t, this.anim);
     this.welcome(now, dt, !this.walking && !leaving && !rung);
     const met = leaving || rung || this.walking ? undefined : this.guests.find(v => v.near && !v.out), stop = rung || !!met;
-    const nearDoor = this.guests.some(v => v.walking && Math.hypot(v.pos.x - DOOR.x, v.pos.y - DOOR.y) < 22);
+    // El gato entra cuando toca, se queda al lado y se va cuando vuelve el trabajo.
+    const stay = this.anim === 'cat' && !this.walking && !leaving;
+    if (stay && !this.cat) this.cat = { ...DOOR, walk: true, left: false };
+    if (this.cat) {
+      const to = stay ? beside(this.pos) : DOOR, kx = (stay ? to.x + 5 : to.x) - this.cat.x, ky = (stay ? to.y - 6 : to.y) - this.cat.y, kd = Math.hypot(kx, ky), ks = this.still ? kd : dt * 0.05;
+      this.cat.walk = kd > ks && kd > 0.5; this.cat.left = this.cat.walk && kx - ky < 0;
+      if (this.cat.walk) { this.cat.x += (kx / kd) * ks; this.cat.y += (ky / kd) * ks; } else if (stay) { this.cat.x += kx; this.cat.y += ky; } else this.cat = undefined;
+    }
+    const nearDoor = (this.cat?.walk && Math.hypot(this.cat.x - DOOR.x, this.cat.y - DOOR.y) < 18) || this.guests.some(v => v.walking && Math.hypot(v.pos.x - DOOR.x, v.pos.y - DOOR.y) < 22);
     if (!this.absent && (leaving || now - this.entered < 500 || nearDoor)) door(g, true);
     // «Ver todas las animaciones» enseña la memoria aunque no esté instalada.
     const mem = this.memory ?? (a.at === 'memory' ? SAMPLE : undefined), lit = a.at === 'memory' && !this.walking && !leaving ? 1 : Math.max(0, 1 - (now - this.lit) / 1600);
     const extras = [
       ...(mem ? [{ d: 182, draw: () => paperwork(g, this.anim === 'pile' ? Math.max(3, mem.pending) : mem.pending, now) }, { d: 202, draw: () => { cabinet(g); nodes(g, mem, this.still ? 1000 : now, lit); } }] : []),
+      ...(this.cat ? [{ d: this.cat.x + this.cat.y, draw: () => { const k = this.cat!, [cx, cy] = iso(k.x, k.y); cat(g, cx, cy, this.still ? 1000 : now, k.walk, k.left); } }] : []),
       ...this.guests.map(v => ({ d: v.pos.x + v.pos.y, draw: () => this.guest(g, v, now) })),
     ].sort((p, q) => p.d - q.d), mine = this.pos.x + this.pos.y;
     if (!this.walking && !leaving && !stop) a.under?.(g, t);

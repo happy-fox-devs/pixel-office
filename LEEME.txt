@@ -1,2 +1,0 @@
-Descomprime este archivo y, en Antigravity:
-paleta de comandos > Extensions: Install from VSIX... > pixel-office.vsix

@@ -9,7 +9,7 @@ export interface SessionDeps {
   query: (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
   claudePath: () => string | undefined;
   cwd: string;
-  /** Entorno del proceso: decide con qué cuenta trabaja. */
+  /** Entorno del proceso. */
   env?: () => NodeJS.ProcessEnv;
   emit: (m: ToView) => void;
   exists: (p: string) => boolean;
@@ -67,8 +67,6 @@ export class Session {
   private lastSent: Content = '';
   private allowSwitch = false;
   private approved?: string;
-  /** El chat acaba de pasar a otra persona y aún no se ha confirmado. */
-  handedOver = false;
   private epoch = 0;
   private seq = 0;
   private d: SessionDeps;
@@ -91,13 +89,11 @@ export class Session {
     if (this.id) {
       const [now, before] = [this.d.currentAccount(), await this.d.sessionAccount(this.id)];
       if (epoch !== this.epoch) return;
-      // Tras un cambio de turno se pregunta también si alguna de las dos cuentas es desconocida.
-      if (now && before ? now !== before && this.approved !== now : this.handedOver) {
-        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta de quien está ahora en turno.', epoch))) return;
+      if (now && before && now !== before && this.approved !== now) {
+        if (!(await this.askAccount('Este chat empezó con otra cuenta. Si continúas, su historial completo se enviará con la cuenta que tiene ahora la sesión iniciada en Claude Code.', epoch))) return;
         this.approved = now; this.allowSwitch = true;
         this.shutdown();
       }
-      this.handedOver = false;
     }
     if (!this.live && !this.start()) return;
     this.d.emit({ t: 'think' });
@@ -365,8 +361,6 @@ export class Session {
     if (this.busy) this.d.emit({ t: 'think' });
     for (const { ask } of this.asks.values()) this.d.emit({ t: 'ask', ask });
   }
-  /** Otra persona toma este chat: se conserva la conversación, pero con su cuenta. */
-  handOver() { const id = this.id; this.reset(id); this.handedOver = !!id; }
 
   async stop() {
     const live = this.live;
@@ -415,7 +409,7 @@ export class Session {
     this.clearAsks();
     this.jobs.clear();
     this.setCache(undefined);
-    this.id = id; this.allowSwitch = false; this.approved = undefined; this.handedOver = false;
+    this.id = id; this.allowSwitch = false; this.approved = undefined;
   }
 
   private shutdown() {

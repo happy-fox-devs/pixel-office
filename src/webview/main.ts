@@ -23,7 +23,7 @@ const CAPTION: Record<Anim, string> = {
   idle: '', mail: '¡Correo nuevo!', readmail: 'Leyendo tu correo', think: 'Pensando', search: 'Revisando el archivo', edit: 'Editando', create: 'Creando un archivo', terminal: 'En la terminal',
   web: 'Navegando', plan: 'Organizando tareas', phone: 'Hablando con un ayudante', book: 'Consultando el manual', coffee: 'Pausa para café', ask: 'Necesito tu respuesta', success: '¡Listo!', fail: 'Algo falló', send: 'Enviándote la respuesta', generic: 'Trabajando',
   recall: 'Consultando la memoria', remember: 'Guardando un recuerdo', tidy: 'Ordenando la memoria', pile: 'Hay cambios sin auditar', audit: 'Enviando a auditar',
-  smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana', park: 'De paseo por el parque',
+  smoke: 'Salió a fumar', game: 'Jugando una partida', ball: 'Botando la pelota', water: 'Regando la planta', nap: 'Echando una siesta', scroll: 'Mirando el móvil', dance: 'Bailando', stretch: 'Estirando', guitar: 'Tocando la guitarra', pizza: 'Comiendo pizza', gaze: 'Mirando por la ventana', comic: 'Leyendo un cómic', cube: 'Resolviendo el cubo', plane: 'Lanzando un avión de papel', music: 'Escuchando música', yoga: 'Haciendo yoga', darts: 'Jugando a los dardos', cat: 'Visita del gato', park: 'De paseo por el parque',
 };
 const breaks = new Breaks(), remote = new Remote(), remoteIn = new Remote(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let demo: { list: Anim[]; since: number } | undefined;
@@ -293,14 +293,14 @@ function uses(u: Usage) {
 }
 function roster() {
   const box = $('staff'), now = workerOf(here);
-  box.replaceChildren(el('h2', '', '¿Quién toma el turno?'), el('p', '', here?.busy ? 'Este chat está trabajando: quien elijas empezará uno nuevo.' : 'Quien elijas atenderá este chat con su cuenta.'));
+  box.replaceChildren(el('h2', '', 'Uso del plan'), el('p', '', now.email ? `Sesión de Claude Code: ${now.email}` : 'Se usa la sesión iniciada en Claude Code.'));
+  if (now.usage) { const card = el('div', 'card'); card.append(uses(now.usage)); box.append(card); }
+  box.append(el('h2', '', '¿Quién toma el turno?'), el('p', '', here?.busy ? 'Este chat está trabajando: quien elijas empezará uno nuevo.' : 'Cambia el personaje que atiende este chat.'));
   for (const w of workers) {
     const card = el('div', `card${w === now ? ' on' : ''}`), row = el('div', 'person'), take = button('', 'take', () => { if (here && w !== now) post({ t: 'shift', key: here.row.key, worker: w.id }); staff(false); });
-    const info = el('span'); info.append(el('b', '', w.name), el('small', '', w.email ?? (w.own ? 'Sin iniciar sesión' : 'Cuenta de este equipo')));
+    const info = el('span'); info.append(el('b', '', w.name));
     take.append(face(w.look), info); row.append(take); if (w === now) row.append(el('span', 'pill ok', 'En turno'));
-    if (!w.email) row.append(button('Iniciar sesión', 'alt', () => post({ t: 'login', worker: w.id })));
-    row.append(button('Editar', 'alt', () => edit(w)));
-    card.append(row); if (w.usage) card.append(uses(w.usage)); box.append(card);
+    row.append(button('Editar', 'alt', () => edit(w))); card.append(row); box.append(card);
   }
   const btns = el('div', 'btns'); btns.append(button('+ Contratar a alguien', '', () => edit()), button('Volver', 'alt', () => staff(false)));
   box.append(btns);
@@ -308,8 +308,7 @@ function roster() {
 function edit(w?: WorkerRow) {
   editing = true;
   const box = $('staff'), look: Look = { ...(w?.look ?? randomLook()) };
-  const face = el('canvas', 'face'), name = el('input'); name.type = 'text'; name.maxLength = 24; name.id = 'wname'; name.value = w?.name ?? ''; name.placeholder = 'Por ejemplo: Trabajo, Personal, Ana…';
-  let own = true;
+  const face = el('canvas', 'face'), name = el('input'); name.type = 'text'; name.maxLength = 24; name.id = 'wname'; name.value = w?.name ?? ''; name.placeholder = 'Por ejemplo: Ana';
   const fields = el('div');
   const preview = () => { portrait(face, look); office.onDuty(workerOf(here).id, look); };
   const group = (title: string, buttons: HTMLButtonElement[]) => { const f = el('fieldset', 'field'), o = el('div', 'opts'); f.append(el('legend', '', title)); o.append(...buttons); f.append(o); return f; };
@@ -325,8 +324,6 @@ function edit(w?: WorkerRow) {
     fields.replaceChildren(
       choice('Piel', 'skin', colors(SKINS), true), choice('Peinado', 'style', STYLES), choice('Color de pelo', 'hair', colors(HAIRS), true),
       choice('Sudadera', 'top', colors(TOPS), true), choice('Pantalón', 'pants', colors(PANTS), true), choice('Accesorio', 'extra', EXTRAS),
-      ...(w ? [] : [group('Cuenta de Claude', ([[true, 'Otra cuenta'], [false, 'La de este equipo']] as [boolean, string][]).map(([v, l], i) => { const b = button(l, 'alt', () => { own = v; draw(); }); b.setAttribute('aria-pressed', String(own === v)); b.dataset.k = `own${i}`; return b; })),
-        el('p', '', own ? 'Al guardar se abrirá una terminal para iniciar sesión con esa cuenta. Tus chats se comparten entre turnos; siempre se pregunta antes de pasar uno a otra cuenta.' : 'Usará el mismo inicio de sesión, solo cambia el personaje.')]),
     );
     if (at) fields.querySelector<HTMLElement>(`[data-k="${at}"]`)?.focus();
     preview();
@@ -339,7 +336,7 @@ function edit(w?: WorkerRow) {
   form.onsubmit = e => {
     e.preventDefault();
     if (!name.value.trim()) { name.focus(); return; }
-    post({ t: 'saveWorker', key: here!.row.key, worker: { id: w?.id ?? '', name: name.value.trim(), look, own } });
+    post({ t: 'saveWorker', key: here!.row.key, worker: { id: w?.id ?? '', name: name.value.trim(), look } });
     // Al contratar, la escena vuelve a quien estaba para que se vea el relevo.
     editing = false; duty(); staff(false);
   };
@@ -378,7 +375,7 @@ function askCard(c: Chat, a: Ask) {
     tag('Plan'); card.append(el('h3', '', 'Este es mi plan'), body, note, btns);
   } else if (a.kind === 'account') {
     btns.append(button('Continuar con la cuenta actual', 'allow', () => reply({ allow: true })), button('No enviar', 'alt', () => reply({ allow: false })));
-    tag('Cambio de cuenta'); card.append(el('h3', '', `¿${workerOf(c).name} continúa este chat con su cuenta?`), el('p', '', a.detail), btns);
+    tag('Cambio de cuenta'); card.append(el('h3', '', '¿Continuar este chat con la cuenta actual?'), el('p', '', a.detail), btns);
   } else {
     const form = el('form'); tag('Pregunta');
     const read = a.questions.map((q, n) => {
@@ -620,7 +617,7 @@ function on(c: Chat, m: ToView) {
       else if (m.status === 'stopped') { c.add(el('div', 'mark', m.text === 'Me detuve.' ? 'Detenido' : m.text)); c.director.clear(); c.director.push({ anim: 'idle' }); }
       else {
         const d = el('div', 'trouble'), btns = el('div', 'btns'); d.append(el('b', '', m.login ? 'Sin iniciar sesión' : m.limit ? 'Límite del plan alcanzado' : 'Algo salió mal'), m.text);
-        if (m.login) btns.append(button('Iniciar sesión', '', () => post({ t: 'login', worker: workerOf(c).id })));
+        if (m.login) btns.append(button('Iniciar sesión', '', () => post({ t: 'login' })));
         if (m.limit) btns.append(button('Continuar', 'alt', () => post({ t: 'continue', key: c.row.key })));
         if (btns.childNodes.length) d.append(btns);
         c.add(d); c.director.push({ anim: 'fail', label: firstLine(m.text) }, { anim: 'idle' });
@@ -751,7 +748,7 @@ const toggle = (id: string, open: () => void) => { $(id).onclick = () => { if (m
 
 // Comandos y skills
 const TERMINAL: [string, string][] = [['plugin', 'Instalar y gestionar plugins (abre la terminal)'], ['permissions', 'Reglas de permisos (abre la terminal)'], ['hooks', 'Ver los hooks (abre la terminal)'], ['agents', 'Gestionar agentes (abre la terminal)']];
-const OURS: [string, string][] = [['clear', 'Empezar un chat nuevo'], ['model', 'Elegir modelo'], ['effort', 'Elegir esfuerzo'], ['resume', 'Abrir un chat anterior'], ['usage', 'Ver el uso del plan'], ['login', 'Iniciar sesión con esta cuenta']];
+const OURS: [string, string][] = [['clear', 'Empezar un chat nuevo'], ['model', 'Elegir modelo'], ['effort', 'Elegir esfuerzo'], ['resume', 'Abrir un chat anterior'], ['usage', 'Ver el uso del plan'], ['login', 'Iniciar sesión en Claude Code (abre la terminal)']];
 function commands(q: string, put: (name: string) => void): Opt[] {
   const own = new Set([...OURS, ...TERMINAL].map(x => x[0]));
   const all = [...OURS.map(([name, desc]) => ({ name, desc, aliases: undefined as string[] | undefined })), ...(catalog()?.commands ?? []).filter(c => !own.has(c.name)), ...TERMINAL.map(([name, desc]) => ({ name, desc, aliases: undefined }))];
@@ -768,7 +765,7 @@ function shortcut(v: string): boolean {
     case 'model': case 'effort': setTimeout(modelMenu); return true;
     case 'resume': setTimeout(() => history(true)); return true;
     case 'usage': staff(true); return true;
-    case 'login': post({ t: 'login', worker: workerOf(here).id }); return true;
+    case 'login': post({ t: 'login' }); return true;
   }
   return false;
 }

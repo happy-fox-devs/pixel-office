@@ -15,7 +15,7 @@ export const randomLook = (): Look => ({ skin: pick(SKINS), hair: pick(HAIRS), s
 export function cleanWorker(w: any): Worker {
   const l = w?.look ?? {}, from = <T>(v: unknown, all: T[], d: T) => (all.includes(v as T) ? (v as T) : d);
   return {
-    id: String(w?.id ?? '').replace(/[^\w-]/g, '').slice(0, 40), name: String(w?.name ?? '').trim().slice(0, 24) || 'Sin nombre', own: w?.id !== 'main' && !!w?.own,
+    id: String(w?.id ?? '').replace(/[^\w-]/g, '').slice(0, 40), name: String(w?.name ?? '').trim().slice(0, 24) || 'Sin nombre',
     look: { skin: from(l.skin, SKINS, DEFAULT_LOOK.skin), hair: from(l.hair, HAIRS, DEFAULT_LOOK.hair), style: from(l.style, STYLES.map(s => s[0]), 'short'), top: from(l.top, TOPS, DEFAULT_LOOK.top), pants: from(l.pants, PANTS, DEFAULT_LOOK.pants), extra: from(l.extra, EXTRAS.map(s => s[0]), 'none') },
   };
 }

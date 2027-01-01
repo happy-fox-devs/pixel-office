@@ -8,7 +8,7 @@ export type Anim =
   // Memoria del proyecto
   | 'recall' | 'remember' | 'tidy' | 'pile' | 'audit'
   // Descansos, cuando no hay trabajo
-  | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze' | 'park';
+  | 'smoke' | 'game' | 'ball' | 'water' | 'nap' | 'scroll' | 'dance' | 'stretch' | 'guitar' | 'pizza' | 'gaze' | 'comic' | 'cube' | 'plane' | 'music' | 'yoga' | 'darts' | 'cat' | 'park';
 
 export type ScreenApp = 'desktop' | 'mail' | 'editor' | 'folder' | 'terminal' | 'browser' | 'files' | 'board' | 'phone' | 'book' | 'gear' | 'game' | 'memory';
 export interface ScreenLine { k: '+' | '-' | ' ' | '$' | '*'; t: string }
@@ -63,8 +63,8 @@ export type Attachment = { name: string; media: string; data: string } | { name:
 export interface SessionRow { id: string; title: string; when: number }
 
 export interface Look { skin: string; hair: string; style: 'short' | 'long' | 'curly' | 'bun' | 'bald'; top: string; pants: string; extra: 'none' | 'glasses' | 'headphones' | 'cap' | 'beard' }
-/** Un personaje: atiende con una cuenta de Claude. `own` = tiene su propio inicio de sesión. */
-export interface Worker { id: string; name: string; look: Look; own: boolean }
+/** Un personaje: nombre y aspecto. Todos usan la sesión iniciada en Claude Code. */
+export interface Worker { id: string; name: string; look: Look }
 export interface WorkerRow extends Worker { email?: string; usage?: Usage }
 export interface ChatRow { key: string; worker: string; title: string; session?: string; mode: Mode; setup: Setup }
 
@@ -116,7 +116,7 @@ export type OfficeMsg =
 export type ToHost =
   | { t: 'ready' } | { t: 'sessions' } | { t: 'refresh' } | { t: 'usage' } | { t: 'continue'; key: string } | { t: 'all'; key: string } | { t: 'file'; path: string } | { t: 'open'; id: string }
   | { t: 'newchat'; worker?: string } | { t: 'closechat'; key: string } | { t: 'focus'; key: string } | { t: 'shift'; key: string; worker: string }
-  | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login'; worker: string }
+  | { t: 'saveWorker'; worker: Worker; key: string } | { t: 'removeWorker'; id: string } | { t: 'login' }
   | { t: 'draft'; key: string; text: string } | { t: 'send'; key: string; text: string; files?: Attachment[] } | { t: 'stop'; key: string } | { t: 'stophelper'; key: string; id: string } | { t: 'stopjob'; key: string; id: string } | { t: 'output'; key: string; id: string } | { t: 'helper'; key: string; id: string } | { t: 'mode'; key: string; mode: Mode }
   | { t: 'setup'; key: string; setup: Setup } | { t: 'catalog'; key: string } | { t: 'files'; q: string } | { t: 'pick'; key: string } | { t: 'drop'; key: string; uris: string[] } | { t: 'share'; on: boolean } | { t: 'terminal'; key: string; command: string }
   | { t: 'answer'; key: string; id: string; answer: Answer };

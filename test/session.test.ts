@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { toEvents, userText } from '../src/transcript.ts';
 import { Session, type SessionDeps } from '../src/session.ts';
-import { accountEnv, currentAccount, prepareAccount, removeAccount, sessionAccount } from '../src/account.ts';
+import { currentAccount, sessionAccount } from '../src/account.ts';
 import { cleanWorker } from '../src/look.ts';
 import type { ToView } from '../src/protocol.ts';
 
@@ -127,38 +127,15 @@ test('cuentas: lee la última de la transcripción y la actual', async () => {
   assert.equal(await sessionAccount('nada', {}, home), undefined); fs.rmSync(home, { recursive: true });
 });
 
-test('cambio de turno: pregunta aunque no se conozcan las cuentas, y solo una vez', async () => {
-  const sent: string[] = [];
-  const r = rig(async function* (t) { sent.push(t); yield init; yield ok('ok'); });
-  await r.s.send('uno'); await tickle(); r.s.handOver(); assert.equal(r.s.id, 's1');
-  const p = r.s.send('dos'); await tickle(); assert.equal(r.last('ask').ask.kind, 'account'); assert.deepEqual(sent, ['uno']);
-  r.s.answer(r.last('ask').ask.id, { allow: true }); await p; await tickle();
-  await r.s.send('tres'); await tickle(); assert.deepEqual(sent, ['uno', 'dos', 'tres']); assert.equal(r.out.filter(m => m.t === 'ask').length, 1);
-});
-test('cambio de turno: rechazar deja la pregunta pendiente para el próximo envío', async () => {
-  const r = rig(async function* () { yield init; yield ok('ok'); });
-  await r.s.send('uno'); await tickle(); r.s.handOver();
-  for (let i = 0; i < 2; i++) { const p = r.s.send('dos'); await tickle(); r.s.answer(r.last('ask').ask.id, { allow: false }); await p; }
-  assert.equal(r.out.filter(m => m.t === 'ask').length, 2); assert.equal(r.runs.length, 1);
-});
 test('repetir estado: ocupado y preguntas pendientes', async () => {
   const r = rig(async function* (_t, o) { yield init; await o.canUseTool('Bash', { command: 'x' }, { signal: new AbortController().signal, toolUseID: 't' }); yield ok('ok'); });
   await r.s.send('x'); await tickle(); r.out.length = 0; r.s.replay();
   assert.deepEqual(r.kinds(), ['mode', 'setup', 'cache', 'think', 'ask']); assert.equal(r.s.busy, true);
 });
-test('cuentas propias: aisladas, con historial común que sobrevive al borrarlas', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'po-')), main = path.join(root, 'main'), dir = path.join(root, 'acc/a');
-  fs.mkdirSync(path.join(main, 'projects/p'), { recursive: true }); fs.mkdirSync(path.join(main, 'skills')); fs.writeFileSync(path.join(main, 'projects/p/s.jsonl'), 'x'); fs.writeFileSync(path.join(main, 'CLAUDE.md'), 'yo');
-  prepareAccount(dir, main); prepareAccount(dir, main);
-  assert.equal(fs.readFileSync(path.join(dir, 'projects/p/s.jsonl'), 'utf8'), 'x'); fs.writeFileSync(path.join(dir, '.claude.json'), '{}');
-  const e = accountEnv(dir, { ANTHROPIC_API_KEY: 'k', PATH: '/b' }); assert.deepEqual(e, { CLAUDE_CONFIG_DIR: dir, PATH: '/b' });
-  removeAccount(dir); assert.equal(fs.existsSync(dir), false);
-  assert.equal(fs.readFileSync(path.join(main, 'projects/p/s.jsonl'), 'utf8'), 'x'); assert.equal(fs.readFileSync(path.join(main, 'CLAUDE.md'), 'utf8'), 'yo'); fs.rmSync(root, { recursive: true });
-});
 test('personajes: datos dañados se reparan', () => {
   const w = cleanWorker({ id: '../x', name: '  ', own: 1, look: { skin: 'url(x)', style: 'zzz' } });
   assert.equal(w.id, 'x'); assert.equal(w.name, 'Sin nombre'); assert.equal(w.look.skin, '#f2b48c'); assert.equal(w.look.style, 'short');
-  assert.equal(cleanWorker({ id: 'main', own: true }).own, false);
+  assert.equal('own' in cleanWorker({ id: 'a', own: true }), false);
 });
 test('límite del plan: avisa del uso y marca el chat como cortado', async () => {
   const seen: any[] = [];

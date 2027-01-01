@@ -1,13 +1,33 @@
 {
   "name": "pixel-office",
-  "displayName": "Pixel Office (para Claude Code)",
-  "description": "Trabaja con Claude Code a través de un personaje en una oficina isométrica de pixel art.",
-  "version": "0.12.0",
-  "publisher": "local",
-  "private": true,
-  "license": "UNLICENSED",
+  "displayName": "Pixel Office",
+  "description": "Un personaje de pixel art trabaja en su oficina mientras hablas con Claude. Usa Claude Code, que debes tener instalado.",
+  "version": "0.13.0",
+  "publisher": "happy-fox-devs",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "preview": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/happy-fox-devs/pixel-office.git"
+  },
+  "bugs": {
+    "url": "https://github.com/happy-fox-devs/pixel-office/issues"
+  },
+  "homepage": "https://github.com/happy-fox-devs/pixel-office#readme",
+  "keywords": [
+    "pixel art",
+    "claude",
+    "agent",
+    "chat",
+    "oficina"
+  ],
+  "galleryBanner": {
+    "color": "#2a2340",
+    "theme": "dark"
+  },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.104.0"
   },
   "categories": [
     "AI",
@@ -113,7 +133,7 @@
         },
         "pixelOffice.rest": {
           "type": "number",
-          "default": 50,
+          "default": 12,
           "minimum": 0,
           "maximum": 100,
           "description": "Porcentaje del tiempo sin trabajo que el personaje pasa descansando. 0 = siempre en su puesto."
@@ -175,16 +195,19 @@
     "build": "node esbuild.mjs",
     "check": "tsc -p .",
     "test": "node --test test/*.test.ts",
-    "package": "npm run check && npm test && npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o pixel-office.vsix"
+    "package": "npm run check && npm test && npm run build && vsce package --no-dependencies --pre-release -o pixel-office.vsix",
+    "test:e2e": "node esbuild.mjs && node test/e2e/run.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.358",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^20.19.43",
-    "@types/vscode": "^1.90.0",
+    "@types/vscode": "^1.104.0",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "markdown-it": "^15.3.0",
+    "playwright-core": "^1.63.0",
     "typescript": "^7.1.2"
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cacheFrom, savedCache } from '../src/cache.ts';
 import { findFiles, ideNote, mention } from '../src/files.ts';
 import { userText } from '../src/transcript.ts';
-import { Breaks, BREAKS, ODDS, Remote } from '../src/webview/breaks.ts';
+import { Breaks, BREAKS, NEARBY, ODDS, Remote } from '../src/webview/breaks.ts';
 
 test('archivos: primero los que empiezan así', () => {
   assert.deepEqual(findFiles(['src/login.ts', 'src/blog/login/index.ts', 'x/mylogin.ts', 'z.md'], 'LOGIN'), ['src/login.ts', 'x/mylogin.ts', 'src/blog/login/index.ts']);
@@ -16,15 +16,17 @@ test('descansos: reparte el tiempo y respeta los porcentajes', () => {
   assert.equal(Object.values(ODDS).reduce((a, b) => a + b), 100);
   let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const run = (rest: number, skip: any[] = []) => {
-    const b = new Breaks(rnd, skip), seen: string[] = []; b.rest = rest; let last: unknown, off = 0, still = 0, worst = 0; const N = 400000;
+    const b = new Breaks(rnd, skip), seen: string[] = []; b.rest = rest; let last: unknown, off = 0, still = 0, worst = 0; const N = 1600000;
     for (let n = 1; n <= N; n++) { const s = b.next(n * 500); if (s) { off++; still = 0; } else worst = Math.max(worst, ++still); if (s && s !== last) seen.push(s.anim); last = s; }
     return { seen, off: off / N, worst: worst / 2, share: (k: string) => (100 * seen.filter(x => x === k).length) / seen.length };
   };
-  const r = run(50);
-  assert.ok(r.off > 0.42 && r.off < 0.58, `descansa ${r.off}`); assert.ok(r.worst < 20, `quieto ${r.worst} s`);
+  const r = run(12);
+  assert.equal(BREAKS.length, 20);
+  assert.ok(r.off > 0.08 && r.off < 0.17, `descansa ${r.off}`); assert.ok(r.worst < 200, `quieto ${r.worst} s`);
   for (const k of BREAKS) assert.ok(Math.abs(r.share(k) - ODDS[k]) < 3, `${k}: ${r.share(k)}`);
   assert.ok(r.seen.every((x, i) => x !== r.seen[i - 1] && x !== r.seen[i - 2]));
-  assert.ok(run(20).off < 0.28); assert.equal(run(0).off, 0); assert.ok(run(100).off > 0.99); assert.ok(!run(50, ['park']).seen.includes('park'));
+  const half = run(50).off; assert.ok(half > 0.42 && half < 0.58, `la mitad: ${half}`);
+  assert.equal(run(0).off, 0); assert.ok(run(100).off > 0.99); assert.ok(!run(50, NEARBY).seen.includes('park'));
 });
 test('caché: duración según la respuesta; la lectura la renueva', () => {
   const w = cacheFrom({ cache_creation_input_tokens: 10, cache_read_input_tokens: 5, cache_creation: { ephemeral_1h_input_tokens: 10 } }, 0)!;

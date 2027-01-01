@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.vsix
 *.zip
+test-results/
+.vscode-test/
